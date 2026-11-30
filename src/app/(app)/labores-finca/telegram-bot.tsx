@@ -329,7 +329,7 @@ function FilaUsuario({
   );
 }
 
-/** Alguien que no es trabajador de la finca y anota por otros (como Angela). */
+/** Alguien que no es trabajador de la finca y anota por otros (como el administrador de la finca). */
 function NuevoSupervisor() {
   const { toast } = useToast();
   const [abierto, setAbierto] = React.useState(false);

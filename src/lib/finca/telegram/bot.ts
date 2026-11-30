@@ -45,7 +45,7 @@ const AUDIO_MAX_S = 300;
 export const AYUDA = [
   "<b>Cómo mandar el reporte</b>",
   "",
-  "Mantenga oprimido el 🎤 y cuénteme, como si le hablara a Angela:",
+  "Mantenga oprimido el 🎤 y cuénteme, como si le hablara a Alejandro:",
   "1️⃣ <b>Qué hizo</b> (cosecha, poda, riego, desgrane…)",
   "2️⃣ <b>En qué válvula</b>",
   "3️⃣ <b>A qué hora empezó y terminó</b>",
@@ -151,7 +151,7 @@ async function vincular(db: Db, m: TgMessage) {
   if (!u) {
     await enviar(
       m.chat.id,
-      `No encuentro el número ${escapar(tel)} en la lista de la finca. Pídale a Angela que lo agregue en el CRM y vuelva a tocar el botón.`,
+      `No encuentro el número ${escapar(tel)} en la lista de la finca. Pídale a Alejandro que lo agregue en el CRM y vuelva a tocar el botón.`,
       { remove_keyboard: true },
     );
     return;

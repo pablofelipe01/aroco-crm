@@ -93,7 +93,7 @@ export async function recordatorioManana(): Promise<ResultadoEnvio> {
 }
 
 /**
- * 5:00 p. m.: a Angela (y a cada supervisor con avisos) la lista de quién no
+ * 5:00 p. m.: al administrador de la finca (y a cada supervisor con avisos) la lista de quién no
  * ha mandado labores hoy, y a cada uno de esos un segundo recordatorio.
  */
 export async function avisoTarde(): Promise<ResultadoEnvio & { faltan: string[] }> {

@@ -10,7 +10,7 @@ export const maxDuration = 60;
 /**
  * Bot de Labores Finca (0122), lunes a sábado, hora de Colombia:
  *   ?tipo=recordatorio  6:00 a. m. — a cada trabajador, qué contar en el audio
- *   ?tipo=aviso         5:00 p. m. — a Angela, quién no ha mandado; a esos, otro recordatorio
+ *   ?tipo=aviso         5:00 p. m. — al administrador de la finca, quién no ha mandado; a esos, otro recordatorio
  * Apagado mientras no haya TELEGRAM_BOT_TOKEN.
  */
 export async function GET(request: NextRequest) {
