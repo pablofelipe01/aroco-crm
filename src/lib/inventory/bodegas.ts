@@ -132,9 +132,67 @@ export function disponiblePorTipo(l: DisponiblePorClase): PorTipo {
 
 export const totalTipos = (t: PorTipo) => TIPOS.reduce((s, k) => s + t[k], 0);
 
+/**
+ * Las categorías del tablero, con los MISMOS títulos del archivo de bodega
+ * (reunión 2026-12-01): agrupar en Primera/Segunda hacía que Premium y
+ * Estándar salieran sumados y nadie pudiera cuadrar contra el archivo. Baba
+ * al final: solo existe en lo cargado desde el CRM.
+ */
+export const CLASES_TABLERO = [
+  "premium",
+  "estandar",
+  "corriente",
+  "corriente_c",
+  "fairtrade",
+  "rainforest",
+  "organico",
+  "pasilla",
+  "baba",
+] as const;
+export type ClaseTablero = (typeof CLASES_TABLERO)[number];
+export type PorClaseTablero = Record<ClaseTablero, number>;
+
+export const NOMBRE_CLASE_TABLERO: Record<ClaseTablero, string> = {
+  premium: "Premium",
+  estandar: "Estándar",
+  corriente: "Corriente",
+  corriente_c: "Corriente C",
+  fairtrade: "Fairtrade",
+  rainforest: "Rainforest",
+  organico: "Orgánico",
+  pasilla: "Pasilla",
+  baba: "Baba",
+};
+
+export function claseVacia(): PorClaseTablero {
+  return Object.fromEntries(CLASES_TABLERO.map((c) => [c, 0])) as PorClaseTablero;
+}
+
+/** Disponible de un lote por cada categoría del archivo. */
+export function disponiblePorClase(l: DisponiblePorClase): PorClaseTablero {
+  return {
+    premium: n(l.qty_avail_premium_kg),
+    estandar: n(l.qty_avail_estandar_kg),
+    corriente: n(l.qty_avail_corriente_kg),
+    corriente_c: n(l.qty_avail_corriente_c_kg),
+    fairtrade: n(l.qty_avail_fairtrade_kg),
+    rainforest: n(l.qty_avail_rainforest_kg),
+    organico: n(l.qty_avail_organico_kg),
+    pasilla: n(l.qty_avail_pasilla_kg),
+    baba: n(l.qty_avail_baba_kg),
+  };
+}
+
+/** Kilos de baba que todavía están en proceso (archivo del Cauca, 0123). */
+export type EnProceso = { fermentacion: number; secado: number };
+
 export type FilaResumen = {
   bodega: Bodega | null;
   tipos: PorTipo;
+  /** El mismo disponible, por categoría del archivo. */
+  clases: PorClaseTablero;
+  /** Baba en fermentación o secando: NO suma al total (no es grano seco). */
+  proceso: EnProceso;
   total: number;
   lotes: number;
   /** Σ kg disponibles × precio de compra, solo de los lotes que traen precio. */
@@ -146,6 +204,8 @@ export type FilaResumen = {
 const filaVacia = (bodega: Bodega | null): FilaResumen => ({
   bodega,
   tipos: tipoVacio(),
+  clases: claseVacia(),
+  proceso: { fermentacion: 0, secado: 0 },
   total: 0,
   lotes: 0,
   valor: 0,
@@ -172,7 +232,12 @@ export function coberturaPrecio(f: Pick<FilaResumen, "total" | "kgConPrecio">): 
  * solo si hay alguno con saldo) más el total consolidado.
  */
 export function resumenPorBodega<
-  L extends DisponiblePorClase & { bodega: string | null; purchase_price_cop_kg?: number | null },
+  L extends DisponiblePorClase & {
+    bodega: string | null;
+    purchase_price_cop_kg?: number | null;
+    proceso_etapa?: string | null;
+    proceso_kg?: number | null;
+  },
 >(
   lotes: L[],
 ): { filas: FilaResumen[]; total: FilaResumen } {
@@ -181,14 +246,23 @@ export function resumenPorBodega<
   const total = filaVacia(null);
 
   for (const l of lotes) {
+    const b = esBodega(l.bodega) ? l.bodega : null;
+    const etapa = l.proceso_etapa;
+    const enProceso = n(l.proceso_kg);
+    if ((etapa === "fermentacion" || etapa === "secado") && enProceso > 0) {
+      if (!filas.has(b)) filas.set(b, filaVacia(b));
+      for (const f of [filas.get(b)!, total]) f.proceso[etapa] += enProceso;
+    }
+
     const t = disponiblePorTipo(l);
     const kg = totalTipos(t);
     if (kg <= 0) continue;
-    const b = esBodega(l.bodega) ? l.bodega : null;
     if (!filas.has(b)) filas.set(b, filaVacia(b));
+    const c = disponiblePorClase(l);
     const precio = Number(l.purchase_price_cop_kg) || 0;
     for (const f of [filas.get(b)!, total]) {
       for (const k of TIPOS) f.tipos[k] += t[k];
+      for (const k of CLASES_TABLERO) f.clases[k] += c[k];
       f.total += kg;
       f.lotes += 1;
       if (precio > 0) {

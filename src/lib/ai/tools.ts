@@ -770,7 +770,7 @@ export async function executeTool(
         // Un solo literal: TypeScript no constant-folds `+`, y el parser de
         // tipos de supabase-js necesita el string completo para inferir la fila.
         .select(
-          "code, codigo_nuevo, proveedor, bodega, remision, entry_date, quality, cadmio, qty_available_kg, qty_avail_premium_kg, qty_avail_estandar_kg, qty_avail_corriente_kg, qty_avail_corriente_c_kg, qty_avail_fairtrade_kg, qty_avail_rainforest_kg, qty_avail_organico_kg, qty_avail_pasilla_kg, qty_avail_baba_kg, purchase_price_cop_kg, pct_humedad",
+          "code, codigo_nuevo, proveedor, bodega, remision, entry_date, quality, cadmio, qty_available_kg, qty_avail_premium_kg, qty_avail_estandar_kg, qty_avail_corriente_kg, qty_avail_corriente_c_kg, qty_avail_fairtrade_kg, qty_avail_rainforest_kg, qty_avail_organico_kg, qty_avail_pasilla_kg, qty_avail_baba_kg, purchase_price_cop_kg, pct_humedad, proceso_etapa, proceso_kg",
         )
         .order("qty_available_kg", { ascending: false });
       if (str(input.region)) q = q.ilike("code", `%${str(input.region)}%`);
@@ -815,15 +815,25 @@ export async function executeTool(
           organico: sum("qty_avail_organico_kg"),
           baba: sum("qty_avail_baba_kg"),
         },
-        // Centros de costo (Cauca/Bogotá/Nilo) × tipo (Orgánico/Primera/
-        // Segunda/Baba), igual que la vista /inventario.
+        // Centros de costo (Cauca/Bogotá/Nilo) × las categorías del archivo
+        // de bodega, igual que la vista /inventario (reunión 2026-12-01: no
+        // juntar Premium y Estándar en «Primera»). La baba en fermentación o
+        // secando va aparte: no es grano seco y no suma al total.
         por_bodega: (() => {
-          const { filas, total: t } = resumenPorBodega(conSaldo);
-          const r = (v: number) => Math.round(v);
+          const { filas, total: t } = resumenPorBodega(all);
+          const r = (v: number) => Math.round(v * 100) / 100;
           return Object.fromEntries(
             [...filas, t].map((f, i) => [
               i === filas.length ? "consolidado" : f.bodega ? NOMBRE_BODEGA[f.bodega] : "sin asignar",
-              { total_kg: r(f.total), organico: r(f.tipos.organico), primera: r(f.tipos.primera), segunda: r(f.tipos.segunda), baba: r(f.tipos.baba), lotes: f.lotes },
+              {
+                total_kg: r(f.total),
+                ...Object.fromEntries(
+                  Object.entries(f.clases).filter(([, v]) => v > 0).map(([k, v]) => [`${k}_kg`, r(v)]),
+                ),
+                baba_en_fermentacion_kg: r(f.proceso.fermentacion),
+                baba_secando_kg: r(f.proceso.secado),
+                lotes: f.lotes,
+              },
             ]),
           );
         })(),

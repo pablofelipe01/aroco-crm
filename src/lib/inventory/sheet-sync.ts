@@ -20,6 +20,18 @@
  * - Números colombianos («1.218,00»), fechas «23-sept-2025», y celdas en 0 o
  *   en «#VALUE!» donde la hoja no tiene dato.
  *
+ * Desde 2026-12 (0123) son DOS archivos con la misma plantilla:
+ * - Bogotá: el de siempre. Todo lo que trae está en la bodega de Bogotá.
+ * - Cauca: el código va en «CODIGO CONCATENADO NUEVO» (la columna de
+ *   procedencia es texto libre) y trae el proceso de la baba. Reglas de la
+ *   reunión del 2026-12-01: peso de ingreso a fermentación sin salida (W/X)
+ *   → en fermentación; ingreso a secado (Y) sin salida (AD) → secando; con
+ *   AD → en bodega. Una misma recepción trae filas «Baba-De Primera», «Baba-De
+ *   Segunda» y «Seco - Corriente»: la columna «Calidad» entra en la clave
+ *   (`variante`) porque, ya secas, dos de ellas son Corriente. Sus salidas a
+ *   AROCO son traslados a Bogotá —el grano vuelve a entrar en el archivo de
+ *   Bogotá— y no se cuentan como despachos.
+ *
  * Todo aquí es puro para poder testearlo sin red ni DB.
  */
 
@@ -36,7 +48,13 @@ import {
 import { leerBodega, type Bodega } from "@/lib/inventory/bodegas";
 
 /** Celdas que identifican la fila de encabezado con los subgrupos. */
-const MARCAS_ENCABEZADO = ["Fecha Ingreso", "CODIGO CONCATENADO PROCEDENCIA"];
+const MARCAS_ENCABEZADO = ["Fecha Ingreso", "CODIGO CONCATENADO"];
+
+/** Archivo de bodega del que viene la hoja; también es su bodega física. */
+export const ARCHIVOS = ["bogota", "cauca"] as const;
+export type Archivo = (typeof ARCHIVOS)[number];
+
+export type EtapaProceso = "fermentacion" | "secado";
 
 /** Las ocho clasificaciones del archivo, en su orden. */
 export const CLASES = [
@@ -72,8 +90,18 @@ export type LotRow = {
   proveedor: string | null;
   departamento: string | null;
   municipio: string | null;
-  /** Bodega física según la columna «BODEGA» (0115); nula si no la trae. */
+  /**
+   * Bodega física: la columna «BODEGA» (0115) si la trae y, si no, la del
+   * archivo (0123).
+   */
   bodega_hoja: Bodega | null;
+  /** Columna «Calidad» normalizada (solo Cauca); parte de la clave. */
+  variante: string;
+  /** Cauca: la fila sigue siendo baba. Nula si ya entró a bodega. */
+  proceso_etapa: EtapaProceso | null;
+  /** Kilos de baba en proceso (no suman al disponible). */
+  proceso_kg: number;
+  proceso_desde: string | null;
   entry_date: string | null;
   remision: string | null;
   odc: string | null;
@@ -149,6 +177,7 @@ export type DispatchRow = {
   lot_remision: string | null;
   lot_recepcion: string | null;
   lot_clase: Clase | "";
+  lot_variante: string;
 };
 
 export type ParsedSheet = {
@@ -160,6 +189,8 @@ export type ParsedSheet = {
 const ES_MONTHS: Record<string, string> = {
   ene: "01", feb: "02", mar: "03", abr: "04", may: "05", jun: "06",
   jul: "07", ago: "08", sep: "09", set: "09", oct: "10", nov: "11", dic: "12",
+  // Por si alguien abre el archivo con la configuración en inglés.
+  jan: "01", apr: "04", aug: "08", dec: "12",
 };
 
 /**
@@ -170,6 +201,14 @@ const ES_MONTHS: Record<string, string> = {
 export function parseEsDate(value: string | undefined): string | null {
   const raw = (value ?? "").trim().toLowerCase();
   if (!raw) return null;
+  // «24/11/26» o «24/11/2026»: el archivo del Cauca mezcla los dos formatos.
+  const n = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (n) {
+    const mes = Number(n[2]);
+    if (mes < 1 || mes > 12) return null;
+    const anio = n[3].length === 2 ? `20${n[3]}` : n[3];
+    return `${anio}-${String(mes).padStart(2, "0")}-${n[1].padStart(2, "0")}`;
+  }
   const m = raw.match(/^(\d{1,2})[-/ ]([a-záéíóú]{3,})\.?[-/ ](\d{2}|\d{4})$/);
   if (!m) return null;
   const day = m[1].padStart(2, "0");
@@ -315,12 +354,55 @@ function columnaBodega(mapa: ReturnType<typeof construirMapa>): number {
   return mejor;
 }
 
-export function parseInventorySheet(csv: string): ParsedSheet {
+/** «Baba-De Primera» → «baba-de-primera». */
+export function normalizarVariante(v: string | null | undefined): string {
+  return (v ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/** Salida del Cauca a AROCO: traslado a Bogotá, no un despacho. */
+export function esTraslado(destino: string | null): boolean {
+  return /^\W*\d*\W*aroco\b/i.test((destino ?? "").trim());
+}
+
+/**
+ * Etapa del proceso de una fila del Cauca que todavía no entró a bodega
+ * (reglas de la reunión del 2026-12-01). `null` = no está en proceso.
+ */
+export function etapaProceso(f: {
+  qtyIn: number;
+  pesoIngresoFerm: number | null;
+  fechaIngresoFerm: string | null;
+  salioFerm: boolean;
+  pesoSalidaFerm: number | null;
+  /** La casilla de ingreso a secado tiene algo (aunque la fecha esté mal escrita). */
+  entroSecado: boolean;
+  fechaIngresoSecado: string | null;
+  salioSecado: boolean;
+}): { etapa: EtapaProceso; kg: number; desde: string | null } | null {
+  // Lo que ya entró a bodega cuenta en el disponible, no aquí.
+  if (f.qtyIn > 0) return null;
+  if (f.entroSecado && !f.salioSecado) {
+    const kg = f.pesoSalidaFerm ?? f.pesoIngresoFerm ?? 0;
+    return { etapa: "secado", kg, desde: f.fechaIngresoSecado };
+  }
+  // «CACAO SECO» en el peso de ingreso: la fila nunca fue baba.
+  if ((f.pesoIngresoFerm ?? 0) > 0 && !f.salioFerm) {
+    return { etapa: "fermentacion", kg: f.pesoIngresoFerm!, desde: f.fechaIngresoFerm };
+  }
+  return null;
+}
+
+export function parseInventorySheet(csv: string, archivo: Archivo = "bogota"): ParsedSheet {
   const matrix = parseCsv(csv);
   const filaSub = ubicarEncabezado(matrix, MARCAS_ENCABEZADO);
   if (filaSub < 0) {
     throw new ColumnaFaltante(
-      "No se encontró la fila de encabezado (con «Fecha Ingreso» y «CODIGO CONCATENADO PROCEDENCIA»).",
+      "No se encontró la fila de encabezado (con «Fecha Ingreso» y «CODIGO CONCATENADO…»).",
     );
   }
   const mapa = construirMapa(matrix[filaSub] ?? [], matrix[filaSub + 1] ?? []);
@@ -340,7 +422,12 @@ export function parseInventorySheet(csv: string): ParsedSheet {
     remision: columna(mapa, "# Remision / # Lote", "# Remisión / # Lote"),
     odc: columnaOpcional(mapa, "# ODC AROCO"),
     recepcion: columna(mapa, "# Recepcion Bodega", "# Recepción Bodega"),
-    code: columna(mapa, "CODIGO CONCATENADO PROCEDENCIA"),
+    // En el Cauca la columna de procedencia es texto libre («cauca -ruta
+    // 4-caloto,santander»): el código está en la del código nuevo.
+    code:
+      archivo === "cauca"
+        ? columna(mapa, "CODIGO CONCATENADO NUEVO")
+        : columna(mapa, "CODIGO CONCATENADO PROCEDENCIA"),
     codigoNuevo: columnaOpcional(mapa, "CODIGO CONCATENADO NUEVO"),
     departamento: columnaOpcional(mapa, "CODIGO DEPARTAMENTO"),
     municipio: columnaOpcional(mapa, "CODIGO MUNICIPIO"),
@@ -348,6 +435,14 @@ export function parseInventorySheet(csv: string): ParsedSheet {
     // agregue la columna, todos los lotes caen a la regla por origen.
     bodega: columnaBodega(mapa),
     proveedor: columnaOpcional(mapa, "PROVEEDOR"),
+    calidad: archivo === "cauca" ? columna(mapa, "Calidad") : -1,
+    // Proceso de la baba (solo el Cauca lo trae).
+    fechaIngFerm: columnaOpcional(mapa, "FERMENTACIÓN|fecha de ingreso a fermentación"),
+    pesoIngFerm: columnaOpcional(mapa, "FERMENTACIÓN|peso de ingreso a fermentación"),
+    fechaSalFerm: columnaOpcional(mapa, "FERMENTACIÓN|fecha de salida de fermentación"),
+    pesoSalFerm: columnaOpcional(mapa, "FERMENTACIÓN|peso salida de fermentacion"),
+    fechaIngSecado: columnaOpcional(mapa, "SECADO|Fecha Ingreso a Secado"),
+    fechaSalSecado: columnaOpcional(mapa, "SECADO|fecha salida de secado"),
     valorBase: columnaOpcional(mapa, "Valor de Compra|Valor Base"),
     bonificacion: columnaOpcional(mapa, "Valor de Compra|Bonificación"),
     qtyRequested: columnaPrefijoOpcional(mapa, "Cantidad Teórica OC"),
@@ -400,9 +495,23 @@ export function parseInventorySheet(csv: string): ParsedSheet {
     const remision = texto(row, C.remision);
     const recepcion = texto(row, C.recepcion);
     const qtyIn = num(row, C.qtyIn);
+    const proceso =
+      archivo === "cauca"
+        ? etapaProceso({
+            qtyIn,
+            pesoIngresoFerm: optNum(row, C.pesoIngFerm),
+            fechaIngresoFerm: parseEsDate(cell(row, C.fechaIngFerm)),
+            salioFerm: cell(row, C.fechaSalFerm) !== "" || (optNum(row, C.pesoSalFerm) ?? 0) > 0,
+            pesoSalidaFerm: optNum(row, C.pesoSalFerm),
+            entroSecado: cell(row, C.fechaIngSecado) !== "",
+            fechaIngresoSecado: parseEsDate(cell(row, C.fechaIngSecado)),
+            salioSecado: cell(row, C.fechaSalSecado) !== "",
+          })
+        : null;
     // Sin remisión, sin recepción y sin kilos es una orden de compra que aún
     // no llega, no un lote (dos de Chocomet del 14-sep chocan en la clave).
-    if (!remision && !recepcion && qtyIn === 0) continue;
+    if (!remision && !recepcion && qtyIn === 0 && !proceso) continue;
+    const variante = archivo === "cauca" ? normalizarVariante(cell(row, C.calidad)) : "";
 
     const entra = Object.fromEntries(CLASES.map((c) => [c, num(row, C.entra[c])])) as PorClase;
     const queda = Object.fromEntries(CLASES.map((c) => [c, num(row, C.queda[c])])) as PorClase;
@@ -422,7 +531,11 @@ export function parseInventorySheet(csv: string): ParsedSheet {
       proveedor: texto(row, C.proveedor),
       departamento: texto(row, C.departamento),
       municipio: texto(row, C.municipio),
-      bodega_hoja: leerBodega(texto(row, C.bodega)),
+      bodega_hoja: leerBodega(texto(row, C.bodega)) ?? archivo,
+      variante,
+      proceso_etapa: proceso?.etapa ?? null,
+      proceso_kg: proceso ? Math.round(proceso.kg * 1000) / 1000 : 0,
+      proceso_desde: proceso?.desde ?? null,
       entry_date: parseEsDate(cell(row, C.fecha)),
       remision,
       odc: texto(row, C.odc),
@@ -474,13 +587,20 @@ export function parseInventorySheet(csv: string): ParsedSheet {
       const suma = CLASES.reduce((t, c) => t + k[c], 0);
       const qty = suma > 0 ? suma : num(row, s.total);
       if (qty <= 0) return; // bloque de salida vacío.
+      const destino = texto(row, s.empresa);
+      if (archivo === "cauca" && esTraslado(destino)) return;
 
       dispatches.push({
         // La clave del lote + la casilla de salida. Si cambia una, cambia la
         // otra: el sync estuvo caído seis días por separarlas (0078).
-        source_key: `${code}#${remision ?? ""}#${recepcion ?? ""}#${clase}#s${idx + 1}`,
+        // Las del Cauca llevan el archivo delante (el sync borra por prefijo)
+        // y la variante, que también es parte de la clave de su lote.
+        source_key:
+          archivo === "cauca"
+            ? `cauca#${code}#${remision ?? ""}#${recepcion ?? ""}#${clase}#${variante}#s${idx + 1}`
+            : `${code}#${remision ?? ""}#${recepcion ?? ""}#${clase}#s${idx + 1}`,
         dispatch_date: parseEsDate(cell(row, s.fecha)),
-        destination: texto(row, s.empresa),
+        destination: destino,
         oc: texto(row, s.oc),
         qty_kg: Math.round(qty * 1000) / 1000,
         qty_premium_kg: k.premium,
@@ -500,6 +620,7 @@ export function parseInventorySheet(csv: string): ParsedSheet {
         lot_remision: remision,
         lot_recepcion: recepcion,
         lot_clase: clase,
+        lot_variante: variante,
       });
     });
   }
@@ -508,7 +629,7 @@ export function parseInventorySheet(csv: string): ParsedSheet {
   // de Postgres que no dice cuál fila. Se detecta aquí para nombrarla.
   const claves = new Map<string, string[]>();
   for (const l of lots) {
-    const k = `${l.code}|${l.remision ?? ""}|${l.recepcion ?? ""}|${l.clase}`;
+    const k = `${l.code}|${l.remision ?? ""}|${l.recepcion ?? ""}|${l.clase}|${l.variante}`;
     if (!claves.has(k)) claves.set(k, []);
     claves.get(k)!.push(`${l.entry_date ?? "sin fecha"} · ${l.qty_in_kg} kg`);
   }
@@ -516,10 +637,10 @@ export function parseInventorySheet(csv: string): ParsedSheet {
   if (chocan.length > 0) {
     const detalle = chocan
       .map(([k, v]) => {
-        const [code, remision, recepcion, clase] = k.split("|");
+        const [code, remision, recepcion, clase, variante] = k.split("|");
         return `«${code}» (remisión ${remision || "vacía"}, recepción ${recepcion || "vacía"}, ${
           clase ? NOMBRE_CLASE[clase as Clase] : "sin clasificar"
-        }) aparece ${v.length} veces: ${v.join("; ")}`;
+        }${variante ? `, ${variante}` : ""}) aparece ${v.length} veces: ${v.join("; ")}`;
       })
       .join(" — ");
     throw new ColumnaFaltante(

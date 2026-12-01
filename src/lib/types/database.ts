@@ -2287,6 +2287,11 @@ export type Database = {
           bodega_por: string | null;
           bodega_en: string | null;
           bodega_hoja: string | null;
+          archivo: string | null;
+          variante: string;
+          proceso_etapa: string | null;
+          proceso_kg: number;
+          proceso_desde: string | null;
           clase: string;
           codigo_nuevo: string | null;
           proveedor: string | null;
@@ -2356,6 +2361,11 @@ export type Database = {
           bodega_por?: string | null;
           bodega_en?: string | null;
           bodega_hoja?: string | null;
+          archivo?: string | null;
+          variante?: string;
+          proceso_etapa?: string | null;
+          proceso_kg?: number;
+          proceso_desde?: string | null;
           clase?: string;
           codigo_nuevo?: string | null;
           proveedor?: string | null;
@@ -2425,6 +2435,11 @@ export type Database = {
           bodega_por?: string | null;
           bodega_en?: string | null;
           bodega_hoja?: string | null;
+          archivo?: string | null;
+          variante?: string;
+          proceso_etapa?: string | null;
+          proceso_kg?: number;
+          proceso_desde?: string | null;
           clase?: string;
           codigo_nuevo?: string | null;
           proveedor?: string | null;
@@ -4734,7 +4749,7 @@ export type Database = {
         Returns: boolean;
       };
       import_inventory_sheet: {
-        Args: { p_lots: Json; p_dispatches: Json };
+        Args: { p_lots: Json; p_dispatches: Json; p_archivo?: string };
         Returns: Json;
       };
       import_ventas_sheet: {

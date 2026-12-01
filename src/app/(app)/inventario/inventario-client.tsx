@@ -18,9 +18,8 @@ import { cn, formatCOP, formatDate, formatNumber } from "@/lib/utils";
 import {
   BODEGAS,
   NOMBRE_BODEGA,
-  NOMBRE_TIPO,
-  TIPOS,
-  disponiblePorTipo,
+  CLASES_TABLERO,
+  NOMBRE_CLASE_TABLERO,
   bodegaAutomatica,
   coberturaPrecio,
   esBodega,
@@ -137,7 +136,7 @@ export function InventarioClient({
     [lotes, vista],
   );
   const totals = React.useMemo(() => {
-    const withStock = enVista.filter((l) => l.qty_available_kg > 0).length;
+    const withStock = enVista.filter((l) => l.qty_available_kg > 0 || l.proceso_etapa).length;
     return { withStock, count: enVista.length };
   }, [enVista]);
 
@@ -186,7 +185,8 @@ export function InventarioClient({
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
     return enVista.filter((l) => {
-      if (onlyAvailable && l.qty_available_kg <= 0) return false;
+      // La baba en proceso (Cauca) no tiene saldo seco todavía, pero está ahí.
+      if (onlyAvailable && l.qty_available_kg <= 0 && !l.proceso_etapa) return false;
       if (!q) return true;
       return `${l.code} ${l.codigo_nuevo ?? ""} ${l.proveedor ?? ""} ${l.origin ?? ""} ${l.quality ?? ""} ${l.remision ?? ""} ${l.recepcion ?? ""} ${l.odc ?? ""}`
         .toLowerCase()
@@ -351,6 +351,7 @@ export function InventarioClient({
                   <div className="text-xs text-fg-subtle">
                     {l.entry_date ? formatDate(l.entry_date) : "—"}
                     {l.quality ? ` · ${l.quality}` : ""}
+                    {etiquetaProceso(l) ? ` · ${etiquetaProceso(l)}` : ""}
                     {l.proveedor ? ` · ${l.proveedor}` : ""}
                     <div className="mt-0.5 font-mono tnum">
                       In {formatNumber(l.qty_in_kg)} · Out {formatNumber(l.qty_out_kg)}
@@ -430,10 +431,8 @@ export function InventarioClient({
                   </td>
                   <td className="px-4 py-3 text-fg-muted">
                     <span className="inline-flex items-center gap-2">
-                      {l.quality ?? "—"}
-                      {tipoDeLote(l) && (
-                        <span className="text-xs text-fg-subtle">· {tipoDeLote(l)}</span>
-                      )}
+                      {l.quality ?? (l.proceso_etapa ? "Baba" : "—")}
+                      {etiquetaProceso(l) && <Badge tone="info">{etiquetaProceso(l)}</Badge>}
                       {l.cadmio && (
                         <Badge tone={/alto/i.test(l.cadmio) ? "danger" : "neutral"}>
                           Cd {l.cadmio.toLowerCase()}
@@ -557,24 +556,14 @@ function nombreVista(v: Vista): string {
   return v === "todas" ? "Consolidado" : v === "sin" ? "Sin asignar" : NOMBRE_BODEGA[v];
 }
 
-/** «Primera», «Segunda»… del disponible del lote (o de lo ingresado si ya salió). */
-function tipoDeLote(l: InventoryLot): string | null {
-  const t = disponiblePorTipo(l);
-  const mayor = TIPOS.reduce((a, b) => (t[b] > t[a] ? b : a));
-  if (t[mayor] > 0) return NOMBRE_TIPO[mayor];
-  const entra = disponiblePorTipo({
-    qty_avail_premium_kg: l.qty_in_premium_kg,
-    qty_avail_estandar_kg: l.qty_in_estandar_kg,
-    qty_avail_corriente_kg: l.qty_in_corriente_kg,
-    qty_avail_corriente_c_kg: l.qty_in_corriente_c_kg,
-    qty_avail_fairtrade_kg: l.qty_in_fairtrade_kg,
-    qty_avail_rainforest_kg: l.qty_in_rainforest_kg,
-    qty_avail_organico_kg: l.qty_in_organico_kg,
-    qty_avail_pasilla_kg: l.qty_in_pasilla_kg,
-    qty_avail_baba_kg: l.qty_in_baba_kg,
-  });
-  const m2 = TIPOS.reduce((a, b) => (entra[b] > entra[a] ? b : a));
-  return entra[m2] > 0 ? NOMBRE_TIPO[m2] : null;
+/**
+ * Lote del Cauca que todavía es baba: «en fermentación · 2.394 kg» (kilos de
+ * baba, no secos). Nulo si ya está en bodega.
+ */
+function etiquetaProceso(l: InventoryLot): string | null {
+  if (l.proceso_etapa !== "fermentacion" && l.proceso_etapa !== "secado") return null;
+  const etapa = l.proceso_etapa === "fermentacion" ? "en fermentación" : "secando";
+  return `${etapa} · ${formatNumber(l.proceso_kg)} kg baba`;
 }
 
 /**
@@ -592,8 +581,12 @@ function ResumenBodegas({
   vista: Vista;
   onVista: (v: Vista) => void;
 }) {
-  const hayBaba = total.tipos.baba > 0;
   const kg = (v: number) => (Math.abs(v) < 0.5 ? "—" : formatNumber(v));
+  // Las categorías del archivo que tienen algo. Las que están en cero en todas
+  // las bodegas se nombran abajo en vez de ocupar una columna vacía.
+  const columnas = CLASES_TABLERO.filter((c) => Math.abs(total.clases[c]) >= 0.5);
+  const enCero = CLASES_TABLERO.filter((c) => c !== "baba" && !columnas.includes(c));
+  const conProceso = filas.filter((f) => f.proceso.fermentacion + f.proceso.secado >= 0.5);
   return (
     <Card>
       <CardHeader>
@@ -608,9 +601,9 @@ function ResumenBodegas({
           <thead>
             <tr className="border-b border-border text-xs uppercase tracking-wide text-fg-subtle">
               <th className="px-5 py-2.5 text-left font-medium">Bodega</th>
-              {TIPOS.map((t) => (
-                <th key={t} className="px-4 py-2.5 text-right font-medium">
-                  {NOMBRE_TIPO[t]}
+              {columnas.map((c) => (
+                <th key={c} className="px-4 py-2.5 text-right font-medium">
+                  {NOMBRE_CLASE_TABLERO[c]}
                 </th>
               ))}
               <th className="px-5 py-2.5 text-right font-medium">Total</th>
@@ -644,9 +637,9 @@ function ResumenBodegas({
                       {f.lotes} {f.lotes === 1 ? "lote" : "lotes"}
                     </span>
                   </td>
-                  {TIPOS.map((t) => (
-                    <td key={t} className="px-4 py-2.5 text-right font-mono tnum text-fg-muted">
-                      {kg(f.tipos[t])}
+                  {columnas.map((c) => (
+                    <td key={c} className="px-4 py-2.5 text-right font-mono tnum text-fg-muted">
+                      {kg(f.clases[c])}
                     </td>
                   ))}
                   <td className="px-5 py-2.5 text-right font-mono font-semibold tnum text-fg">
@@ -664,9 +657,9 @@ function ResumenBodegas({
               )}
             >
               <td className="px-5 py-3 font-semibold text-fg">Consolidado</td>
-              {TIPOS.map((t) => (
-                <td key={t} className="px-4 py-3 text-right font-mono font-semibold tnum text-fg">
-                  {kg(total.tipos[t])}
+              {columnas.map((c) => (
+                <td key={c} className="px-4 py-3 text-right font-mono font-semibold tnum text-fg">
+                  {kg(total.clases[c])}
                 </td>
               ))}
               <td className="px-5 py-3 text-right font-mono text-base font-semibold tnum text-fg">
@@ -677,12 +670,30 @@ function ResumenBodegas({
           </tbody>
         </table>
       </div>
+      {conProceso.length > 0 && (
+        <div className="space-y-1 border-t border-border px-5 py-3 text-sm">
+          {conProceso.map((f) => (
+            <p key={f.bodega ?? "sin"} className="text-fg-muted">
+              <span className="font-medium text-fg">{nombreVista(f.bodega ?? "sin")} en proceso</span>
+              {" — "}
+              <span className="font-mono tnum">{kg(f.proceso.fermentacion)}</span> kg de baba en
+              fermentación · <span className="font-mono tnum">{kg(f.proceso.secado)}</span> kg
+              secando
+            </p>
+          ))}
+          <p className="text-xs text-fg-subtle">
+            Kilos de baba (al entrar a fermentación, o al salir de ella si ya está secando): no
+            suman al total porque todavía no son grano seco. Pasan al disponible cuando el archivo
+            del Cauca les pone fecha de salida de secado y los clasifica.
+          </p>
+        </div>
+      )}
       <p className="border-t border-border px-5 py-2.5 text-xs text-fg-subtle">
-        Primera = Premium, Estándar, Fairtrade y Rainforest · Segunda = Corriente, Corriente C y
-        Pasilla · COP/kg = precio de compra (base + bonificación) promedio, ponderado por los kilos
-        disponibles; los lotes sin precio no entran y el % dice cuántos kilos sí lo traen
-        {!hayBaba && " · Baba (cacao fresco) entra con los ingresos registrados en el CRM"}
-        {" · La bodega es dónde está el grano: la de la columna «BODEGA» del archivo o la elegida a mano. Sin ninguna de las dos se estima por el origen y el lote sale «por confirmar»"}
+        Las columnas son las del archivo de bodega
+        {enCero.length > 0 &&
+          ` (${enCero.map((c) => NOMBRE_CLASE_TABLERO[c]).join(", ")}: sin saldo)`}
+        {" · COP/kg = precio de compra (base + bonificación) promedio, ponderado por los kilos disponibles; los lotes sin precio no entran y el % dice cuántos kilos sí lo traen"}
+        {" · Cada archivo es su bodega: lo del archivo de Bogotá está en Bogotá y lo del Cauca, en el Cauca, salvo que se elija otra a mano"}
       </p>
     </Card>
   );

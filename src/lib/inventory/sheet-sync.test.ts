@@ -6,6 +6,8 @@ import {
   parseCsv,
   parseInventorySheet,
   claseDominante,
+  etapaProceso,
+  esTraslado,
   CLASES,
   type PorClase,
 } from "./sheet-sync";
@@ -20,6 +22,16 @@ test("parseEsDate handles Spanish abbreviations", () => {
   assert.equal(parseEsDate(""), null);
   assert.equal(parseEsDate("not a date"), null);
   assert.equal(parseEsDate(undefined), null);
+});
+
+test("parseEsDate lee las fechas del archivo del Cauca", () => {
+  assert.equal(parseEsDate("25/abr/2026"), "2026-04-25");
+  assert.equal(parseEsDate("24/11/26"), "2026-11-24");
+  assert.equal(parseEsDate("24/11/2026"), "2026-11-24");
+  assert.equal(parseEsDate("24-Apr-2026"), "2026-04-24");
+  // Errata real del archivo (2026-12-01): no se adivina.
+  assert.equal(parseEsDate("24711/26"), null);
+  assert.equal(parseEsDate("24/13/26"), null);
 });
 
 test("parseCoNumber handles Colombian locale", () => {
@@ -193,9 +205,12 @@ function conColumnaBodega(valor: (fila: string[]) => string): string {
   return out.map((f) => f.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n");
 }
 
-test("sin columna «BODEGA» la bodega de la hoja queda nula", () => {
+test("sin columna «BODEGA» todo el archivo de Bogotá está en Bogotá (reunión 2026-12-01)", () => {
   const { lots } = parseInventorySheet(FIXTURE);
-  assert.ok(lots.every((l) => l.bodega_hoja === null));
+  // Aunque venga del Cauca o de Antioquia: el archivo es la bodega.
+  assert.ok(lots.some((l) => l.departamento === "CAUCA"));
+  assert.ok(lots.every((l) => l.bodega_hoja === "bogota"));
+  assert.ok(lots.every((l) => l.variante === "" && l.proceso_etapa === null));
 });
 
 test("la columna «BODEGA» dice dónde está el grano, no de dónde viene (acta 2026-11-17)", () => {
@@ -206,8 +221,114 @@ test("la columna «BODEGA» dice dónde está el grano, no de dónde viene (acta
   assert.ok(cauca.every((l) => l.bodega_hoja === "bogota"));
   // Insertar la columna no corre nada más.
   const sin = parseInventorySheet(FIXTURE).lots;
-  assert.deepEqual(
-    lots.map((l) => ({ ...l, bodega_hoja: null })),
-    sin,
+  assert.deepEqual(lots, sin);
+});
+
+// ── Archivo del Cauca (0123) ────────────────────────────────────────────────
+//
+// Filas LITERALES del export CSV de «AROCO INVENTARIO CAUCA_VIGENTE» bajado
+// el 2026-12-01: una ya despachada, una vendida fuera, dos que chocaban en la
+// clave, una secando con la fecha mal escrita, en fermentación y TOTALES.
+
+const CAUCA = readFileSync(
+  new URL("./fixtures/inventario-cauca-2026-12.csv", import.meta.url),
+  "utf8",
+);
+
+test("Cauca: el código sale de «CODIGO CONCATENADO NUEVO» y la bodega es Cauca", () => {
+  const { lots, rowsRead } = parseInventorySheet(CAUCA, "cauca");
+  assert.equal(rowsRead, 12);
+  assert.equal(lots.length, 12);
+  assert.ok(lots.every((l) => l.code.startsWith("CO-CAU-")));
+  assert.ok(lots.every((l) => l.bodega_hoja === "cauca"));
+  const l = lots.find((x) => x.remision === "2484")!;
+  assert.equal(l.code, "CO-CAU-Ruta 3 - GUA-CISCA-151026");
+  assert.equal(l.qty_avail_premium_kg, 1098);
+});
+
+test("Cauca: «Baba-De Segunda» y «Seco - Corriente» de la misma recepción no chocan", () => {
+  const { lots } = parseInventorySheet(CAUCA, "cauca");
+  const dos = lots.filter((l) => l.remision === "2485");
+  assert.equal(dos.length, 2);
+  assert.ok(dos.every((l) => l.clase === "corriente"));
+  assert.deepEqual(dos.map((l) => l.variante).sort(), ["baba-de-segunda", "seco-corriente"]);
+});
+
+test("Cauca: fermentación y secado según T/W/X/Y/AD (reunión 2026-12-01)", () => {
+  const { lots } = parseInventorySheet(CAUCA, "cauca");
+  const etapa = (rem: string, variante: string) =>
+    lots.find((l) => l.remision === rem && l.variante === variante)!;
+
+  // T con peso y sin W/X → fermentación, con el peso de ingreso.
+  const ferm = etapa("2495", "baba-de-primera");
+  assert.equal(ferm.proceso_etapa, "fermentacion");
+  assert.equal(ferm.proceso_kg, 2394.68);
+  assert.equal(ferm.proceso_desde, "2026-11-25");
+  assert.equal(ferm.qty_in_kg, 0);
+
+  // Y sin AD → secando, con el peso que salió de fermentación.
+  const sec = etapa("2492", "baba-de-primera");
+  assert.equal(sec.proceso_etapa, "secado");
+  assert.equal(sec.proceso_kg, 1884.43);
+
+  // Y escrito «24711/26»: sigue secando aunque la fecha no se pueda leer.
+  const errata = etapa("2493", "baba-de-primera");
+  assert.equal(errata.proceso_etapa, "secado");
+  assert.equal(errata.proceso_kg, 639.92);
+  assert.equal(errata.proceso_desde, null);
+
+  // «CACAO SECO» en el peso de ingreso: nunca fue baba, ya está en bodega.
+  const seco = etapa("2495", "seco-corriente");
+  assert.equal(seco.proceso_etapa, null);
+  assert.equal(seco.qty_avail_corriente_kg, 188.86);
+
+  // Con AD (o ya clasificado) no está en proceso.
+  assert.equal(etapa("2484", "baba-de-primera").proceso_etapa, null);
+});
+
+test("Cauca: los traslados a AROCO no son despachos; las ventas sí", () => {
+  const { dispatches } = parseInventorySheet(CAUCA, "cauca");
+  assert.equal(dispatches.length, 1);
+  const d = dispatches[0];
+  assert.equal(d.destination, "AGRO INDUSTRIA CACAOTERA S A S");
+  assert.equal(d.source_key, "cauca#CO-CAU-Ruta 2 - GUA-CISCA-090626#NO#NO#premium#baba-de-primera#s1");
+  assert.equal(d.lot_variante, "baba-de-primera");
+  assert.ok(esTraslado("aroco"));
+  assert.ok(esTraslado("aroco s a s"));
+  assert.ok(!esTraslado("2 AGRO INDUSTRIA CACAOTERA S A S"));
+  assert.ok(!esTraslado(null));
+});
+
+test("Cauca: el disponible cuadra con la fila TOTALES del archivo", () => {
+  // TOTALES del archivo completo: 6.257,73 Premium · 569,30 Corriente · 53,36
+  // Pasilla. Con el fixture, la suma de sus filas.
+  const { lots } = parseInventorySheet(CAUCA, "cauca");
+  const premium = lots.reduce((s, l) => s + l.qty_avail_premium_kg, 0);
+  assert.equal(Math.round(premium * 100) / 100, 1098);
+  // Lo que está en proceso no suma al disponible.
+  assert.ok(lots.filter((l) => l.proceso_etapa).every((l) => l.qty_in_kg === 0));
+});
+
+test("etapaProceso: lo que ya entró a bodega no está en proceso", () => {
+  const base = {
+    qtyIn: 0,
+    pesoIngresoFerm: 500,
+    fechaIngresoFerm: "2026-11-25",
+    salioFerm: false,
+    pesoSalidaFerm: null,
+    entroSecado: false,
+    fechaIngresoSecado: null,
+    salioSecado: false,
+  };
+  assert.equal(etapaProceso(base)?.etapa, "fermentacion");
+  assert.equal(etapaProceso({ ...base, qtyIn: 170 }), null);
+  assert.equal(etapaProceso({ ...base, salioFerm: true }), null);
+  assert.equal(
+    etapaProceso({ ...base, salioFerm: true, pesoSalidaFerm: 330, entroSecado: true })?.kg,
+    330,
+  );
+  assert.equal(
+    etapaProceso({ ...base, salioFerm: true, entroSecado: true, salioSecado: true }),
+    null,
   );
 });

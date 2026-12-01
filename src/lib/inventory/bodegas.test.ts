@@ -99,3 +99,33 @@ test("valor por kg: promedio ponderado por kilos, sin contar como $0 los lotes s
   assert.equal(valorPorKg(total), 16500);
   assert.equal(coberturaPrecio(total), 4000 / 5500);
 });
+
+test("el resumen trae las categorías del archivo sin juntar Premium con Estándar (reunión 2026-12-01)", () => {
+  // Bogotá el 2026-12-01: el archivo dice Premium 29,5 y Estándar 829,55; el
+  // CRM mostraba «Primera» 859,05 y parecía que no cuadraba.
+  const { filas } = resumenPorBodega([
+    lote({ bodega: "bogota", qty_avail_premium_kg: 29.5 }),
+    lote({ bodega: "bogota", qty_avail_estandar_kg: 829.55, qty_avail_pasilla_kg: 3.55 }),
+    lote({ bodega: "bogota", qty_avail_corriente_c_kg: 27.9 }),
+  ]);
+  const bog = filas.find((f) => f.bodega === "bogota")!;
+  assert.equal(bog.clases.premium, 29.5);
+  assert.equal(bog.clases.estandar, 829.55);
+  assert.equal(bog.clases.corriente_c, 27.9);
+  assert.equal(bog.clases.pasilla, 3.55);
+  assert.equal(bog.tipos.primera, 859.05);
+});
+
+test("la baba en fermentación o secando va aparte y no suma al total", () => {
+  const { filas, total } = resumenPorBodega([
+    { ...lote({ bodega: "cauca", qty_avail_premium_kg: 1098 }) },
+    { ...lote({ bodega: "cauca" }), proceso_etapa: "fermentacion", proceso_kg: 2394.68 },
+    { ...lote({ bodega: "cauca" }), proceso_etapa: "secado", proceso_kg: 1884.43 },
+  ]);
+  const cauca = filas.find((f) => f.bodega === "cauca")!;
+  assert.equal(cauca.total, 1098);
+  assert.equal(cauca.lotes, 1);
+  assert.deepEqual(cauca.proceso, { fermentacion: 2394.68, secado: 1884.43 });
+  assert.equal(total.proceso.secado, 1884.43);
+  assert.equal(total.total, 1098);
+});
