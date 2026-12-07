@@ -218,7 +218,7 @@ export function InventarioClient({
       // La baba en proceso (Cauca) no tiene saldo seco todavía, pero está ahí.
       if (onlyAvailable && l.qty_available_kg <= 0 && !l.proceso_etapa) return false;
       if (!q) return true;
-      return `${l.code} ${l.codigo_nuevo ?? ""} ${l.proveedor ?? ""} ${l.origin ?? ""} ${l.quality ?? ""} ${l.remision ?? ""} ${l.recepcion ?? ""} ${l.odc ?? ""}`
+      return `${l.code} ${l.codigo_nuevo ?? ""} ${l.proveedor ?? ""} ${l.origin ?? ""} ${l.municipio ?? ""} ${l.departamento ?? ""} ${l.quality ?? ""} ${l.remision ?? ""} ${l.recepcion ?? ""} ${l.odc ?? ""}`
         .toLowerCase()
         .includes(q);
     });
@@ -340,7 +340,7 @@ export function InventarioClient({
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar código, proveedor, remisión…"
+            placeholder="Buscar código, proveedor, municipio, departamento, remisión…"
             className="pl-9"
           />
         </div>
@@ -406,6 +406,11 @@ export function InventarioClient({
                     {l.quality ? ` · ${l.quality}` : ""}
                     {etiquetaProceso(l) ? ` · ${etiquetaProceso(l)}` : ""}
                     {l.proveedor ? ` · ${l.proveedor}` : ""}
+                    {(l.municipio || l.departamento) && (
+                      <div className="mt-0.5">
+                        {[l.municipio, l.departamento].filter(Boolean).map((x) => nombrePropio(x!)).join(", ")}
+                      </div>
+                    )}
                     <div className="mt-0.5 font-mono tnum">
                       In {formatNumber(l.qty_in_kg)} · Out {formatNumber(l.qty_out_kg)}
                       {l.purchase_price_cop_kg ? ` · ${formatCOP(l.purchase_price_cop_kg)}/kg` : ""}
@@ -429,7 +434,7 @@ export function InventarioClient({
             fija al bajar (con overflow-x, un sticky no se pega al scroll de la
             página). */}
         <ScrollFijo className="hidden rounded-[var(--radius-lg)] border border-border bg-surface sm:block">
-          <table className="w-full min-w-[940px] text-sm">
+          <table className="w-full min-w-[1080px] text-sm">
             <thead>
               {/* Cada th fijo con fondo; el borde va como sombra porque el de la
                   fila no viaja con un th fijo. */}
@@ -437,6 +442,7 @@ export function InventarioClient({
                 <th className="px-4 py-3 text-left font-medium">Código</th>
                 <th className="px-4 py-3 text-left font-medium">Ingreso</th>
                 <th className="px-4 py-3 text-left font-medium">Proveedor</th>
+                <th className="px-4 py-3 text-left font-medium">Origen</th>
                 <th className="px-4 py-3 text-left font-medium">Remisión</th>
                 <th className="px-4 py-3 text-right font-medium">Ingresada</th>
                 <th className="px-4 py-3 text-right font-medium">Salida</th>
@@ -467,6 +473,9 @@ export function InventarioClient({
                     {l.entry_date ? formatDate(l.entry_date) : "—"}
                   </td>
                   <td className="px-4 py-3 text-xs text-fg-muted">{l.proveedor ?? "—"}</td>
+                  <td className="max-w-[220px] px-4 py-3 text-xs">
+                    <Origen municipio={l.municipio} departamento={l.departamento} />
+                  </td>
                   <td className="px-4 py-3 font-mono text-xs text-fg-subtle">
                     {l.remision ?? "—"}
                   </td>
@@ -617,6 +626,39 @@ function etiquetaProceso(l: InventoryLot): string | null {
   if (l.proceso_etapa !== "fermentacion" && l.proceso_etapa !== "secado") return null;
   const etapa = l.proceso_etapa === "fermentacion" ? "en fermentación" : "secando";
   return `${etapa} · ${formatNumber(l.proceso_kg)} kg baba`;
+}
+
+/**
+ * «GUACHENÉ» → «Guachené»; «Ruta 3 - GUACHENE - VILLA RICA» → «Ruta 3 - Guachene
+ * - Villa Rica». Los archivos escriben en mayúsculas sostenidas; en la tabla
+ * se lee mejor así y la búsqueda no distingue.
+ */
+const CONECTORES = new Set(["de", "del", "la", "las", "los", "el", "y"]);
+function nombrePropio(v: string): string {
+  return v
+    .trim()
+    .toLocaleLowerCase("es-CO")
+    .replace(/(^|[\s(-])(\p{L}+)/gu, (_, sep: string, palabra: string, i: number) =>
+      // «Santander de Quilichao», pero «La Belleza» (al comienzo va en mayúscula).
+      i > 0 && CONECTORES.has(palabra)
+        ? sep + palabra
+        : sep + palabra.charAt(0).toLocaleUpperCase("es-CO") + palabra.slice(1),
+    );
+}
+
+/** Origen del lote: municipio (en el Cauca, la ruta) y debajo el departamento. */
+function Origen({ municipio, departamento }: { municipio: string | null; departamento: string | null }) {
+  if (!municipio && !departamento) return <span className="text-fg-subtle">—</span>;
+  return (
+    <div className="min-w-0">
+      {municipio && (
+        <div className="truncate text-fg-muted" title={municipio}>
+          {nombrePropio(municipio)}
+        </div>
+      )}
+      {departamento && <div className="text-fg-subtle">{nombrePropio(departamento)}</div>}
+    </div>
+  );
 }
 
 /** «Bogotá: hoy 6:00 · Cauca: hoy 11:44»; en rojo el archivo que falló. */
