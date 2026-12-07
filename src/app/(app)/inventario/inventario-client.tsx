@@ -2,7 +2,16 @@
 
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Plus, Search, Boxes, Warehouse, LogOut, FileSpreadsheet, ArrowRightLeft } from "lucide-react";
+import {
+  Plus,
+  Search,
+  Boxes,
+  Warehouse,
+  LogOut,
+  FileSpreadsheet,
+  ArrowRightLeft,
+  ChevronRight,
+} from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { ScrollFijo } from "@/components/ui/scroll-fijo";
 import { BarraFija } from "@/components/ui/scroll-efectos";
@@ -22,11 +31,15 @@ import {
   NOMBRE_CLASE_TABLERO,
   bodegaAutomatica,
   coberturaPrecio,
+  diasDesde,
   esBodega,
+  flujoPorBodega,
   valorPorKg,
   resumenPorBodega,
   type Bodega,
+  type Etapa,
   type FilaResumen,
+  type FlujoBodega,
 } from "@/lib/inventory/bodegas";
 import type { InventoryLot } from "@/lib/types/database";
 import { LotDetail } from "./lot-detail";
@@ -126,6 +139,7 @@ export function InventarioClient({
     [initialLots, bodegaDe],
   );
   const resumen = React.useMemo(() => resumenPorBodega(lotes), [lotes]);
+  const flujo = React.useMemo(() => flujoPorBodega(lotes, resumen.filas), [lotes, resumen]);
   const sinAsignar = resumen.filas.find((f) => f.bodega === null)?.lotes ?? 0;
 
   const enVista = React.useMemo(
@@ -254,6 +268,21 @@ export function InventarioClient({
         vista={vista}
         onVista={setVista}
       />
+
+      {flujo
+        .filter((f) => vista === "todas" || vista === (f.bodega ?? "sin"))
+        .map((f) => (
+          <FlujoProceso
+            key={f.bodega ?? "sin"}
+            flujo={f}
+            fila={resumen.filas.find((x) => x.bodega === f.bodega)}
+            onAbrir={(id) => {
+              const l = initialLots.find((x) => x.id === id);
+              if (l) setSelected(l);
+            }}
+            onVerBodega={() => setVista(f.bodega ?? "sin")}
+          />
+        ))}
 
       {/* Filtros fijos arriba al bajar (revisión del 2026-10-30): el título y
           los totales se van, los filtros y los encabezados de la tabla quedan.
@@ -586,7 +615,6 @@ function ResumenBodegas({
   // las bodegas se nombran abajo en vez de ocupar una columna vacía.
   const columnas = CLASES_TABLERO.filter((c) => Math.abs(total.clases[c]) >= 0.5);
   const enCero = CLASES_TABLERO.filter((c) => c !== "baba" && !columnas.includes(c));
-  const conProceso = filas.filter((f) => f.proceso.fermentacion + f.proceso.secado >= 0.5);
   return (
     <Card>
       <CardHeader>
@@ -670,24 +698,6 @@ function ResumenBodegas({
           </tbody>
         </table>
       </div>
-      {conProceso.length > 0 && (
-        <div className="space-y-1 border-t border-border px-5 py-3 text-sm">
-          {conProceso.map((f) => (
-            <p key={f.bodega ?? "sin"} className="text-fg-muted">
-              <span className="font-medium text-fg">{nombreVista(f.bodega ?? "sin")} en proceso</span>
-              {" — "}
-              <span className="font-mono tnum">{kg(f.proceso.fermentacion)}</span> kg de baba en
-              fermentación · <span className="font-mono tnum">{kg(f.proceso.secado)}</span> kg
-              secando
-            </p>
-          ))}
-          <p className="text-xs text-fg-subtle">
-            Kilos de baba (al entrar a fermentación, o al salir de ella si ya está secando): no
-            suman al total porque todavía no son grano seco. Pasan al disponible cuando el archivo
-            del Cauca les pone fecha de salida de secado y los clasifica.
-          </p>
-        </div>
-      )}
       <p className="border-t border-border px-5 py-2.5 text-xs text-fg-subtle">
         Las columnas son las del archivo de bodega
         {enCero.length > 0 &&
@@ -696,6 +706,187 @@ function ResumenBodegas({
         {" · Cada archivo es su bodega: lo del archivo de Bogotá está en Bogotá y lo del Cauca, en el Cauca, salvo que se elija otra a mano"}
       </p>
     </Card>
+  );
+}
+
+/**
+ * Complemento del Cauca (2026-12-07): cuánto hay en cada paso del beneficio
+ * —baba fermentando, secando y grano seco en bodega— y qué lotes, del que
+ * lleva más días al más nuevo. Baba y seco no se suman: son kilos distintos.
+ */
+function FlujoProceso({
+  flujo,
+  fila,
+  onAbrir,
+  onVerBodega,
+}: {
+  flujo: FlujoBodega;
+  fila: FilaResumen | undefined;
+  onAbrir: (id: string) => void;
+  onVerBodega: () => void;
+}) {
+  const hoy = new Date();
+  const nombre = nombreVista(flujo.bodega ?? "sin");
+  const clases = fila
+    ? CLASES_TABLERO.filter((c) => Math.abs(fila.clases[c]) >= 0.5)
+    : [];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Boxes className="h-4 w-4 text-fg-subtle" />
+          {nombre}: de la baba a la bodega
+        </CardTitle>
+        <span
+          className="text-right text-xs text-fg-subtle"
+          title="Lo seco en bodega más lo que se espera que salga de fermentación y secado"
+        >
+          Seco esperado en total{" "}
+          <span className="font-mono text-sm font-semibold tnum text-fg">
+            ≈ {formatNumber(Math.round(flujo.secoTotalEstimado))}
+          </span>{" "}
+          kg
+        </span>
+      </CardHeader>
+      <div className="grid gap-px bg-border md:grid-cols-3">
+        <ColumnaEtapa
+          titulo="Baba en fermentación"
+          unidad="kg baba"
+          etapa={flujo.fermentacion}
+          rendimiento="⅓ de la baba"
+          hoy={hoy}
+          onAbrir={onAbrir}
+          vacio="Nada fermentando"
+        />
+        <ColumnaEtapa
+          titulo="Secando"
+          unidad="kg al salir de fermentación"
+          etapa={flujo.secado}
+          rendimiento="½ del peso al salir de fermentación"
+          hoy={hoy}
+          onAbrir={onAbrir}
+          vacio="Nada secando"
+        />
+        <section className="flex flex-col gap-3 bg-surface px-5 py-4" aria-label="En bodega">
+          <Encabezado titulo="En bodega (seco)" kg={flujo.enBodega} unidad="kg seco" />
+          <p className="text-xs text-fg-subtle">
+            {flujo.lotesEnBodega} {flujo.lotesEnBodega === 1 ? "lote" : "lotes"} con saldo
+          </p>
+          {clases.length > 0 && fila && (
+            <ul className="space-y-1 text-sm">
+              {clases.map((c) => (
+                <li key={c} className="flex justify-between gap-3">
+                  <span className="text-fg-muted">{NOMBRE_CLASE_TABLERO[c]}</span>
+                  <span className="font-mono tnum text-fg">{formatNumber(fila.clases[c])}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button
+            type="button"
+            onClick={onVerBodega}
+            className="mt-auto inline-flex items-center gap-1 self-start rounded-[var(--radius-sm)] text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            Ver lotes de {nombre}
+            <ChevronRight className="h-3 w-3" />
+          </button>
+        </section>
+      </div>
+      <p className="border-t border-border px-5 py-2.5 text-xs text-fg-subtle">
+        Fermentación y secado van en kilos de baba (al entrar a fermentación, o al salir de ella
+        si ya está secando); bodega va en grano seco. Por eso no se suman tal cual: el seco esperado usa la regla
+        del archivo (un tercio de la baba, que equivale a la mitad del peso al salir de
+        fermentación); en los 102 lotes ya terminados salió un poco más (34,7 % y 51,9 %). Un lote pasa a bodega
+        cuando el archivo le pone fecha de salida de secado y lo clasifica · Los días cuentan
+        desde que entró a la etapa.
+      </p>
+    </Card>
+  );
+}
+
+/** «baba-de-primera» (clave normalizada del archivo) → «Baba de primera». */
+function nombreVariante(v: string): string {
+  const t = v.replace(/-/g, " ").trim();
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+function Encabezado({ titulo, kg, unidad }: { titulo: string; kg: number; unidad: string }) {
+  return (
+    <div>
+      <h3 className="text-xs font-medium uppercase tracking-wide text-fg-subtle">{titulo}</h3>
+      <p className="mt-1 font-mono text-2xl font-semibold tnum text-fg">
+        {Math.abs(kg) < 0.5 ? "—" : formatNumber(kg)}
+        <span className="ml-1.5 font-sans text-xs font-normal text-fg-subtle">{unidad}</span>
+      </p>
+    </div>
+  );
+}
+
+function ColumnaEtapa({
+  titulo,
+  unidad,
+  etapa,
+  rendimiento,
+  hoy,
+  onAbrir,
+  vacio,
+}: {
+  titulo: string;
+  unidad: string;
+  etapa: Etapa;
+  rendimiento: string;
+  hoy: Date;
+  onAbrir: (id: string) => void;
+  vacio: string;
+}) {
+  const dias = (d: string | null) => diasDesde(d, hoy);
+  const masViejo = etapa.lotes.length > 0 ? dias(etapa.lotes[0].desde) : null;
+  return (
+    <section className="flex flex-col gap-3 bg-surface px-5 py-4" aria-label={titulo}>
+      <Encabezado titulo={titulo} kg={etapa.kg} unidad={unidad} />
+      {etapa.kg >= 0.5 && (
+        <p className="-mt-2 text-xs text-fg-muted">
+          ≈ <span className="font-mono tnum">{formatNumber(Math.round(etapa.secoEstimado))}</span> kg
+          seco esperados ({rendimiento})
+        </p>
+      )}
+      {etapa.lotes.length === 0 ? (
+        <p className="text-sm text-fg-subtle">{vacio}</p>
+      ) : (
+        <>
+          <p className="text-xs text-fg-subtle">
+            {etapa.lotes.length} {etapa.lotes.length === 1 ? "lote" : "lotes"}
+            {masViejo != null && ` · el más antiguo lleva ${masViejo} ${masViejo === 1 ? "día" : "días"}`}
+          </p>
+          <ul className="-mx-2 space-y-0.5">
+            {etapa.lotes.map((l) => {
+              const d = dias(l.desde);
+              return (
+                <li key={l.id}>
+                  <button
+                    type="button"
+                    onClick={() => onAbrir(l.id)}
+                    className="flex w-full items-baseline gap-3 rounded-[var(--radius-sm)] px-2 py-1 text-left text-sm transition-colors hover:bg-bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    title={l.desde ? `Desde el ${formatDate(l.desde)}` : "Sin fecha de entrada"}
+                  >
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted">
+                      {l.code}
+                      {l.variante && (
+                        <span className="font-sans text-fg-subtle"> · {nombreVariante(l.variante)}</span>
+                      )}
+                    </span>
+                    <span className="font-mono tnum text-fg">{formatNumber(l.kg)}</span>
+                    <span className="w-10 text-right font-mono text-xs tnum text-fg-subtle">
+                      {d == null ? "—" : `${d} d`}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 

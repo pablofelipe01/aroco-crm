@@ -273,3 +273,116 @@ export function resumenPorBodega<
   }
   return { filas: [...filas.values()], total };
 }
+
+/** Un lote parado en una etapa del beneficio (fermentación o secado). */
+export type LoteEnEtapa = {
+  id: string;
+  code: string;
+  variante: string | null;
+  kg: number;
+  /** Fecha en que entró a la etapa (ISO, solo día). */
+  desde: string | null;
+};
+
+/**
+ * Cuánto grano seco sale de cada etapa (2026-12-07). La regla del archivo del
+ * Cauca es «Peso Esperado = tercera parte del peso baba». Comprobado con los
+ * 102 lotes que ya terminaron el proceso en el archivo: seco/baba = 34,7 % y
+ * seco/peso al salir de fermentación = 51,9 % (la baba pierde un tercio al
+ * fermentar). Se usa la regla —⅓ y ½—, un poco por debajo del historial, para
+ * no prometer más seco del que sale.
+ */
+export const RENDIMIENTO_SECO = { fermentacion: 1 / 3, secado: 1 / 2 } as const;
+
+export type Etapa = {
+  kg: number;
+  /** Grano seco que se espera de estos kilos (`RENDIMIENTO_SECO`). */
+  secoEstimado: number;
+  lotes: LoteEnEtapa[];
+};
+
+/**
+ * El camino del cacao en una bodega con beneficio (el Cauca, 2026-12-07):
+ * baba en fermentación → secando → grano seco en bodega. Las dos primeras
+ * etapas están en kilos de baba y la última en kilos secos; no se suman.
+ */
+export type FlujoBodega = {
+  bodega: Bodega | null;
+  fermentacion: Etapa;
+  secado: Etapa;
+  /** Disponible seco de la bodega (el mismo total del resumen). */
+  enBodega: number;
+  lotesEnBodega: number;
+  /** Seco hoy + el que se espera de fermentación y secado. */
+  secoTotalEstimado: number;
+};
+
+/**
+ * Solo las bodegas que tienen algo en proceso: las que compran seco (Bogotá)
+ * no necesitan las tres etapas. Los lotes van del más antiguo al más nuevo
+ * —el que lleva más días es el que hay que mirar— y los sin fecha al final.
+ */
+export function flujoPorBodega<
+  L extends {
+    id: string;
+    code: string;
+    variante?: string | null;
+    bodega: string | null;
+    proceso_etapa?: string | null;
+    proceso_kg?: number | null;
+    proceso_desde?: string | null;
+  },
+>(lotes: L[], filas: FilaResumen[]): FlujoBodega[] {
+  const porBodega = new Map<Bodega | null, FlujoBodega>();
+  for (const l of lotes) {
+    const etapa = l.proceso_etapa;
+    const kg = n(l.proceso_kg);
+    if ((etapa !== "fermentacion" && etapa !== "secado") || kg <= 0) continue;
+    const b = esBodega(l.bodega) ? l.bodega : null;
+    let f = porBodega.get(b);
+    if (!f) {
+      const fila = filas.find((x) => x.bodega === b);
+      f = {
+        bodega: b,
+        fermentacion: { kg: 0, secoEstimado: 0, lotes: [] },
+        secado: { kg: 0, secoEstimado: 0, lotes: [] },
+        enBodega: fila?.total ?? 0,
+        lotesEnBodega: fila?.lotes ?? 0,
+        secoTotalEstimado: 0,
+      };
+      porBodega.set(b, f);
+    }
+    f[etapa].kg += kg;
+    f[etapa].lotes.push({
+      id: l.id,
+      code: l.code,
+      variante: l.variante || null,
+      kg,
+      desde: l.proceso_desde ?? null,
+    });
+  }
+  const orden = (a: LoteEnEtapa, b: LoteEnEtapa) =>
+    a.desde === b.desde ? 0 : a.desde == null ? 1 : b.desde == null ? -1 : a.desde < b.desde ? -1 : 1;
+  for (const f of porBodega.values()) {
+    f.fermentacion.lotes.sort(orden);
+    f.secado.lotes.sort(orden);
+    f.fermentacion.secoEstimado = f.fermentacion.kg * RENDIMIENTO_SECO.fermentacion;
+    f.secado.secoEstimado = f.secado.kg * RENDIMIENTO_SECO.secado;
+    f.secoTotalEstimado = f.enBodega + f.fermentacion.secoEstimado + f.secado.secoEstimado;
+  }
+  return [...porBodega.values()];
+}
+
+/**
+ * Días de calendario entre `desde` (YYYY-MM-DD) y `hoy`. Nulo sin fecha o si
+ * la fecha es futura (una errata del archivo, no un lote que viene en camino).
+ */
+export function diasDesde(desde: string | null, hoy: Date): number | null {
+  if (!desde) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(desde);
+  if (!m) return null;
+  const inicio = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  const fin = Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  const d = Math.round((fin - inicio) / 86_400_000);
+  return d < 0 ? null : d;
+}

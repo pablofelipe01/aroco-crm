@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bodegaAutomatica, bodegaPorOrigen, coberturaPrecio, leerBodega, valorPorKg, disponiblePorTipo, resumenPorBodega, totalTipos, type DisponiblePorClase } from "./bodegas";
+import { bodegaAutomatica, bodegaPorOrigen, coberturaPrecio, diasDesde, flujoPorBodega, leerBodega, valorPorKg, disponiblePorTipo, resumenPorBodega, totalTipos, type DisponiblePorClase } from "./bodegas";
 
 const lote = (o: Partial<DisponiblePorClase> & { bodega?: string | null }) => ({
   qty_avail_premium_kg: 0,
@@ -128,4 +128,41 @@ test("la baba en fermentación o secando va aparte y no suma al total", () => {
   assert.deepEqual(cauca.proceso, { fermentacion: 2394.68, secado: 1884.43 });
   assert.equal(total.proceso.secado, 1884.43);
   assert.equal(total.total, 1098);
+});
+
+test("flujo del Cauca: fermentación, secado y bodega, del lote más viejo al más nuevo (2026-12-07)", () => {
+  // Cifras del archivo del Cauca el 2026-12-07.
+  const lotes = [
+    { ...lote({ bodega: "cauca", qty_avail_premium_kg: 949 }), id: "s", code: "SECO" },
+    { ...lote({ bodega: "cauca" }), id: "f2", code: "2496", proceso_etapa: "fermentacion", proceso_kg: 1200, proceso_desde: "2026-11-27" },
+    { ...lote({ bodega: "cauca" }), id: "f1", code: "2495", variante: "baba-de primera", proceso_etapa: "fermentacion", proceso_kg: 3206.48, proceso_desde: "2026-11-25" },
+    { ...lote({ bodega: "cauca" }), id: "x", code: "SIN", proceso_etapa: "secado", proceso_kg: 336.58, proceso_desde: null },
+    { ...lote({ bodega: "cauca" }), id: "d", code: "2494", proceso_etapa: "secado", proceso_kg: 1000, proceso_desde: "2026-11-25" },
+    // Bogotá compra seco: sin etapas, no sale en el flujo.
+    { ...lote({ bodega: "bogota", qty_avail_premium_kg: 29.5 }), id: "b", code: "BOG" },
+  ];
+  const { filas } = resumenPorBodega(lotes);
+  const flujo = flujoPorBodega(lotes, filas);
+  assert.equal(flujo.length, 1);
+  const c = flujo[0];
+  assert.equal(c.bodega, "cauca");
+  assert.equal(c.fermentacion.kg, 4406.48);
+  assert.deepEqual(c.fermentacion.lotes.map((l) => l.id), ["f1", "f2"]);
+  assert.equal(c.fermentacion.lotes[0].variante, "baba-de primera");
+  assert.equal(c.secado.kg, 1336.58);
+  assert.deepEqual(c.secado.lotes.map((l) => l.id), ["d", "x"]);
+  assert.equal(c.enBodega, 949);
+  assert.equal(c.lotesEnBodega, 1);
+  // Seco esperado: ⅓ de la baba en fermentación, ½ de lo que está secando.
+  assert.ok(Math.abs(c.fermentacion.secoEstimado - 1468.83) < 0.01);
+  assert.equal(c.secado.secoEstimado, 668.29);
+  assert.ok(Math.abs(c.secoTotalEstimado - (949 + 1468.8267 + 668.29)) < 0.01);
+});
+
+test("días en la etapa: calendario local, nulo sin fecha o con fecha futura", () => {
+  const hoy = new Date(2026, 11, 7, 23, 30);
+  assert.equal(diasDesde("2026-11-25", hoy), 12);
+  assert.equal(diasDesde("2026-12-07", hoy), 0);
+  assert.equal(diasDesde(null, hoy), null);
+  assert.equal(diasDesde("2026-12-09", hoy), null);
 });
