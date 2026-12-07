@@ -114,11 +114,15 @@ export type DisponiblePorClase = {
 
 export type NivelCadmio = "alto" | "bajo";
 
-/** «ALTO»/«Bajo»/« alto cd» → nivel; cualquier otra cosa o vacío → sin asignar. */
+/**
+ * «ALTO» / « Bajo » → nivel. Solo la palabra sola (sin importar mayúsculas ni
+ * espacios): «ALTO/BAJO», «alto - bajo» o «MIXTO» van a sin asignar, para que
+ * un lote mezclado no quede como alto sin que nadie lo note (2026-12-07).
+ */
 export function nivelCadmio(v: string | null | undefined): NivelCadmio | null {
   const t = (v ?? "").trim().toLowerCase();
-  if (t.startsWith("alto")) return "alto";
-  if (t.startsWith("bajo")) return "bajo";
+  if (t === "alto") return "alto";
+  if (t === "bajo") return "bajo";
   return null;
 }
 

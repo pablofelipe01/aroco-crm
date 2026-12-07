@@ -187,6 +187,11 @@ test("el Premium se parte por cadmio: bajo, alto y sin asignar (2026-12-07)", ()
   assert.equal(total.clases.premium_alto_cd + total.clases.premium_bajo_cd + total.clases.premium_sin_cd, 1078.5);
   assert.equal(total.tipos.primera, 1088.5);
   assert.equal(nivelCadmio("N/A"), null);
+  // Un lote mezclado no es alto: va a sin asignar.
+  assert.equal(nivelCadmio("ALTO/BAJO"), null);
+  assert.equal(nivelCadmio("Alto - bajo"), null);
+  assert.equal(nivelCadmio("alto cd"), null);
+  assert.equal(nivelCadmio(" Alto "), "alto");
 });
 
 test("costo seco estimado de la baba en proceso: lo pagado ÷ el seco esperado (0124)", () => {
