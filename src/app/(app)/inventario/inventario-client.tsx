@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   ArrowRightLeft,
   ChevronRight,
+  RefreshCw,
 } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { ScrollFijo } from "@/components/ui/scroll-fijo";
@@ -45,6 +46,7 @@ import type { InventoryLot } from "@/lib/types/database";
 import { LotDetail } from "./lot-detail";
 import { asignarBodega } from "./actions";
 import { pasarCargaAlCrm } from "./carga-actions";
+import { actualizarInventarioAhora } from "./sync-actions";
 import { IngresoForm, type ProveedorOpcion } from "./ingreso-form";
 import { SalidaForm, type LoteConSaldo } from "./salida-form";
 import { disponibleDeClases } from "@/lib/inventory/carga";
@@ -58,6 +60,7 @@ export function InventarioClient({
   puedeSalida,
   esAdmin,
   modoCrm,
+  ultimaLectura,
   proveedores,
   destinos,
 }: {
@@ -69,6 +72,8 @@ export function InventarioClient({
   esAdmin: boolean;
   /** La carga ya es desde el CRM; si no, manda el Excel. */
   modoCrm: boolean;
+  /** Última lectura de cada archivo de Google (null = nunca). */
+  ultimaLectura: Record<"bogota" | "cauca", { en: string; ok: boolean } | null>;
   proveedores: ProveedorOpcion[];
   destinos: string[];
 }) {
@@ -88,6 +93,17 @@ export function InventarioClient({
   const [cortando, setCortando] = React.useState(false);
   const [vista, setVista] = React.useState<Vista>("todas");
   const { toast } = useToast();
+  const [actualizando, startActualizar] = React.useTransition();
+  const actualizar = () =>
+    startActualizar(async () => {
+      const r = await actualizarInventarioAhora();
+      toast({
+        tone: r.ok ? "success" : "error",
+        title: r.ok ? "Inventario actualizado" : "No se pudo leer algún archivo",
+        description: r.detalle,
+      });
+      router.refresh();
+    });
   // Bodega elegida en esta pantalla mientras el servidor confirma. Va atada a
   // la lista que la originó: cuando llegan datos frescos, mandan los datos.
   const [cambios, setCambios] = React.useState<{
@@ -248,11 +264,19 @@ export function InventarioClient({
       {!modoCrm && (
         <div className="flex flex-col gap-3 rounded-[var(--radius-lg)] border border-border bg-bg-subtle/50 px-4 py-3 sm:flex-row sm:items-center">
           <FileSpreadsheet className="hidden h-5 w-5 shrink-0 text-fg-subtle sm:block" />
-          <p className="flex-1 text-sm text-fg-muted">
-            El inventario todavía se carga en el Excel de bodega y llega aquí cada mañana. Cuando la
-            bodega deje de usarlo, un administrador pasa la carga al CRM: desde ahí los ingresos,
-            salidas y mermas se registran aquí.
-          </p>
+          <div className="flex-1 space-y-1">
+            <p className="text-sm text-fg-muted">
+              El inventario todavía se carga en los archivos de bodega y llega aquí cada mañana a las
+              6:00, o cuando alguien toca «Actualizar ahora». Cuando la bodega deje de usarlos, un
+              administrador pasa la carga al CRM: desde ahí los ingresos, salidas y mermas se
+              registran aquí.
+            </p>
+            <UltimaLectura ultima={ultimaLectura} />
+          </div>
+          <Button size="sm" variant="secondary" loading={actualizando} onClick={actualizar}>
+            {!actualizando && <RefreshCw className="h-4 w-4" />}
+            {actualizando ? "Leyendo los archivos…" : "Actualizar ahora"}
+          </Button>
           {esAdmin && (
             <Button size="sm" variant="secondary" onClick={() => setCorte(true)}>
               <ArrowRightLeft className="h-4 w-4" />
@@ -593,6 +617,43 @@ function etiquetaProceso(l: InventoryLot): string | null {
   if (l.proceso_etapa !== "fermentacion" && l.proceso_etapa !== "secado") return null;
   const etapa = l.proceso_etapa === "fermentacion" ? "en fermentación" : "secando";
   return `${etapa} · ${formatNumber(l.proceso_kg)} kg baba`;
+}
+
+/** «Bogotá: hoy 6:00 · Cauca: hoy 11:44»; en rojo el archivo que falló. */
+function UltimaLectura({ ultima }: { ultima: Record<"bogota" | "cauca", { en: string; ok: boolean } | null> }) {
+  // Hora de Colombia fija: el servidor corre en UTC y el navegador no, y si
+  // no coinciden React se queja al hidratar.
+  const tz = "America/Bogota";
+  const dia = (d: Date) => d.toLocaleDateString("es-CO", { timeZone: tz });
+  const cuando = (iso: string) => {
+    const d = new Date(iso);
+    const hora = d.toLocaleTimeString("es-CO", { timeZone: tz, hour: "numeric", minute: "2-digit" });
+    if (dia(d) === dia(new Date())) return `hoy ${hora}`;
+    const fecha = d.toLocaleDateString("es-CO", { timeZone: tz, day: "numeric", month: "short" });
+    return `${fecha} ${hora}`;
+  };
+  return (
+    <p className="text-xs text-fg-subtle">
+      Última lectura:{" "}
+      {(["bogota", "cauca"] as const).map((a, i) => {
+        const u = ultima[a];
+        return (
+          <span key={a}>
+            {i > 0 && " · "}
+            {a === "bogota" ? "Bogotá" : "Cauca"}{" "}
+            {u == null ? (
+              "nunca"
+            ) : (
+              <span className={cn("font-mono tnum", !u.ok && "text-danger")}>
+                {cuando(u.en)}
+                {!u.ok && " (falló)"}
+              </span>
+            )}
+          </span>
+        );
+      })}
+    </p>
+  );
 }
 
 /**

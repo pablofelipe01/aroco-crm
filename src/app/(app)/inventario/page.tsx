@@ -17,7 +17,7 @@ export default async function InventarioPage() {
   const esAdmin = session?.profile?.role === "admin";
   const depto = session?.profile?.department ?? null;
 
-  const [{ data: lots }, { data: cfg }, { data: proveedores }, destinos] = await Promise.all([
+  const [{ data: lots }, { data: cfg }, { data: proveedores }, destinos, { data: corridas }] = await Promise.all([
     supabase
       .from("inventory_lots")
       .select("*")
@@ -30,7 +30,18 @@ export default async function InventarioPage() {
     todas((desde, hasta) =>
       supabase.from("dispatches").select("id, destination").order("id").range(desde, hasta),
     ),
+    // Última lectura de cada archivo, para «Actualizado …» junto al botón.
+    supabase
+      .from("inventory_sync_runs")
+      .select("source, status, ran_at")
+      .in("source", ["google_sheet", "google_sheet_cauca"])
+      .order("ran_at", { ascending: false })
+      .limit(10),
   ]);
+  const ultima = (fuente: string) => {
+    const c = (corridas ?? []).find((x) => x.source === fuente);
+    return c ? { en: c.ran_at, ok: c.status === "ok" } : null;
+  };
 
   return (
     <InventarioClient
@@ -39,6 +50,7 @@ export default async function InventarioPage() {
       puedeSalida={esAdmin || (depto != null && SALIDA_DEPTS.includes(depto))}
       esAdmin={esAdmin}
       modoCrm={cfg?.fuente === "crm"}
+      ultimaLectura={{ bogota: ultima("google_sheet"), cauca: ultima("google_sheet_cauca") }}
       proveedores={proveedores ?? []}
       destinos={[...new Set(destinos.map((d) => d.destination?.trim()).filter(Boolean) as string[])].sort()}
     />

@@ -1,50 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { serverEnv } from "@/lib/env";
-import { parseInventorySheet, type Archivo } from "@/lib/inventory/sheet-sync";
-import { avisarFalloSync } from "@/lib/sync-alerta";
+import { sincronizarInventario } from "@/lib/inventory/sincronizar";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Export CSV de «AROCO INVENTARIO CAUCA_VIGENTE» (0123). Sin gid exporta la
- * primera pestaña, que es «Inventario». Tiene que estar compartido «cualquier
- * persona con el enlace puede ver», como el de Bogotá.
- */
-const CAUCA_CSV_URL =
-  process.env.INVENTORY_CAUCA_CSV_URL ??
-  "https://docs.google.com/spreadsheets/d/1HHJij_tSbT7x4UXEgzabQyr_4LJROJtAFpyGlBiFwJE/export?format=csv";
-
-/** Los archivos de bodega que se leen, en orden. Bogotá primero: es el de siempre. */
-const ARCHIVOS: { archivo: Archivo; url: () => string; fuente: string; etiqueta: string }[] = [
-  {
-    archivo: "bogota",
-    url: () => serverEnv.INVENTORY_SHEET_CSV_URL,
-    // La misma fuente de siempre en inventory_sync_runs y en el aviso.
-    fuente: "google_sheet",
-    etiqueta: "el inventario de Bogotá",
-  },
-  {
-    archivo: "cauca",
-    url: () => CAUCA_CSV_URL,
-    fuente: "google_sheet_cauca",
-    etiqueta: "el inventario del Cauca",
-  },
-];
-
-type Db = ReturnType<typeof createAdminClient>;
-
-/**
- * Sync diario del inventario: lee el CSV de cada archivo de bodega y hace
- * upsert de lotes y salidas. Los archivos mandan hasta que un admin pasa la
- * carga al CRM (inventario_config.fuente = 'crm'); desde ahí esta ruta no hace
- * nada.
- *
- * Cada archivo va por separado: si el del Cauca falla, el de Bogotá igual se
- * actualiza, y cada uno deja su corrida y su aviso. El RPC solo borra lo que
- * desapareció de SU archivo.
+ * Sync diario del inventario (la lógica está en `sincronizarInventario`, la
+ * misma que usa el botón «Actualizar ahora» de /inventario).
  *
  * Lo dispara Vercel Cron (vercel.json) con `Authorization: Bearer
  * ${CRON_SECRET}`; se puede llamar a mano con el mismo encabezado.
@@ -54,128 +18,8 @@ export async function GET(request: NextRequest) {
   if (auth !== `Bearer ${serverEnv.CRON_SECRET}`) {
     return NextResponse.json({ error: "No autorizado." }, { status: 401 });
   }
-
-  const db = createAdminClient();
-
-  // Desde que la carga pasó al CRM (0113) el Excel ya no manda: no se lee. La
-  // base también lo rechazaría, pero así la corrida no queda en rojo.
-  const { data: cfg } = await db.from("inventario_config").select("fuente").maybeSingle();
-  if (cfg?.fuente === "crm") {
-    return NextResponse.json({ ok: true, skipped: "La carga del inventario es desde el CRM." });
-  }
-
-  const resultados: Record<string, unknown> = {};
-  let ok = true;
-  for (const a of ARCHIVOS) {
-    const r = await sincronizar(db, a);
-    resultados[a.archivo] = r;
-    if (!r.ok) ok = false;
-  }
-  return NextResponse.json({ ok, ...resultados }, { status: ok ? 200 : 500 });
-}
-
-async function sincronizar(db: Db, a: (typeof ARCHIVOS)[number]) {
-  const startedAt = Date.now();
-
-  // 1) El CSV.
-  let csv: string;
-  try {
-    const res = await fetch(a.url(), { cache: "no-store", redirect: "follow" });
-    if (!res.ok) {
-      throw new Error(
-        res.status === 401 || res.status === 403
-          ? `HTTP ${res.status} al leer la hoja: no está compartida «cualquier persona con el enlace puede ver».`
-          : `HTTP ${res.status} al leer la hoja`,
-      );
-    }
-    csv = await res.text();
-    // Un 200 con la página de error de Google = la hoja no está compartida.
-    if (csv.trimStart().startsWith("<!DOCTYPE")) {
-      throw new Error("La hoja no devolvió CSV (¿dejó de estar compartida como pública?).");
-    }
-  } catch (e) {
-    return fallo(db, a, startedAt, 0, e);
-  }
-
-  // 2) Lotes y salidas. El parser lanza si falta una columna esperada; se
-  // atrapa aquí para que la corrida quede registrada en rojo y no muera en 500
-  // sin que nadie sepa por qué dejó de actualizarse.
-  let lots, dispatches, rowsRead;
-  try {
-    ({ lots, dispatches, rowsRead } = parseInventorySheet(csv, a.archivo));
-  } catch (e) {
-    return fallo(db, a, startedAt, 0, e);
-  }
-  if (rowsRead === 0) {
-    return fallo(
-      db,
-      a,
-      startedAt,
-      0,
-      new Error("0 filas con código — la estructura de la hoja pudo cambiar."),
-    );
-  }
-
-  // 3) Upsert en bloque con el RPC SECURITY DEFINER.
-  const { data, error } = await db.rpc("import_inventory_sheet", {
-    p_lots: lots,
-    p_dispatches: dispatches,
-    p_archivo: a.archivo,
-  });
-  if (error) {
-    return fallo(db, a, startedAt, rowsRead, new Error(error.message));
-  }
-
-  const counts = (data ?? {}) as {
-    lots?: number;
-    dispatches?: number;
-    lots_deleted?: number;
-    dispatches_deleted?: number;
-  };
-  const durationMs = Date.now() - startedAt;
-
-  await db.from("inventory_sync_runs").insert({
-    source: a.fuente,
-    status: "ok",
-    rows_read: rowsRead,
-    lots_upserted: counts.lots ?? 0,
-    dispatches_upserted: counts.dispatches ?? 0,
-    duration_ms: durationMs,
-  });
-
-  return {
-    ok: true as const,
-    rows_read: rowsRead,
-    lots_upserted: counts.lots ?? 0,
-    dispatches_upserted: counts.dispatches ?? 0,
-    lots_deleted: counts.lots_deleted ?? 0,
-    dispatches_deleted: counts.dispatches_deleted ?? 0,
-    duration_ms: durationMs,
-  };
-}
-
-/** Deja la corrida fallida registrada y avisa a Dirección. */
-async function fallo(
-  db: Db,
-  a: (typeof ARCHIVOS)[number],
-  startedAt: number,
-  rowsRead: number,
-  e: unknown,
-) {
-  const message = e instanceof Error ? e.message : "Error desconocido.";
-  await db.from("inventory_sync_runs").insert({
-    source: a.fuente,
-    status: "error",
-    rows_read: rowsRead,
-    duration_ms: Date.now() - startedAt,
-    error: message,
-  });
-  await avisarFalloSync(
-    db,
-    a.archivo === "bogota" ? "inventory_sheet" : `inventory_sheet_${a.archivo}`,
-    a.etiqueta,
-    message,
-  );
-  console.error(`[sync-inventory:${a.archivo}]`, message);
-  return { ok: false as const, error: message };
+  const r = await sincronizarInventario();
+  if (r.skipped) return NextResponse.json({ ok: true, skipped: r.skipped });
+  // Misma forma de respuesta de siempre: { ok, bogota: {...}, cauca: {...} }.
+  return NextResponse.json({ ok: r.ok, ...r.archivos }, { status: r.ok ? 200 : 500 });
 }
