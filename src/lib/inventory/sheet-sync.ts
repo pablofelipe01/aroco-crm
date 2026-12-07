@@ -102,6 +102,12 @@ export type LotRow = {
   /** Kilos de baba en proceso (no suman al disponible). */
   proceso_kg: number;
   proceso_desde: string | null;
+  /** Valor de compra del archivo (base + bonificación), en la unidad pagada. */
+  precio_pagado_cop_kg: number | null;
+  /** Cauca: kilos de baba pagados. Nulo si se compró seco. */
+  kg_baba_pagado: number | null;
+  /** Cauca: kilos secos que salieron de esa baba. Nulo mientras sigue en proceso. */
+  kg_seco_final: number | null;
   entry_date: string | null;
   remision: string | null;
   odc: string | null;
@@ -397,6 +403,23 @@ export function etapaProceso(f: {
   return null;
 }
 
+/**
+ * Costo de un kilo SECO (0124, 2026-12-07). En el Cauca se paga la baba: lo
+ * pagado (precio × kg de baba) se divide por el peso final en seco, y como
+ * sale ≈ ⅓, el kilo seco cuesta ≈ 3 veces el de baba. Lo comprado seco cuesta
+ * lo que se pagó. Nulo si no hay precio, o si la baba aún no tiene peso seco.
+ */
+export function costoSecoPorKg(
+  precioPagado: number | null,
+  kgBaba: number | null,
+  kgSeco: number | null,
+): number | null {
+  if (precioPagado == null || precioPagado <= 0) return null;
+  if (kgBaba == null || kgBaba <= 0) return precioPagado;
+  if (kgSeco == null || kgSeco <= 0) return null;
+  return Math.round(((precioPagado * kgBaba) / kgSeco) * 100) / 100;
+}
+
 export function parseInventorySheet(csv: string, archivo: Archivo = "bogota"): ParsedSheet {
   const matrix = parseCsv(csv);
   const filaSub = ubicarEncabezado(matrix, MARCAS_ENCABEZADO);
@@ -442,6 +465,9 @@ export function parseInventorySheet(csv: string, archivo: Archivo = "bogota"): P
     fechaSalFerm: columnaOpcional(mapa, "FERMENTACIÓN|fecha de salida de fermentación"),
     pesoSalFerm: columnaOpcional(mapa, "FERMENTACIÓN|peso salida de fermentacion"),
     fechaIngSecado: columnaOpcional(mapa, "SECADO|Fecha Ingreso a Secado"),
+    // «Peso Final NETO (PARA CACAO SECO REPORTE EN ESTA COLUMNA EL TOTAL
+    // RECIBIDO)»: por prefijo, la nota pegada cambia.
+    pesoFinal: columnaPrefijoOpcional(mapa, "SECADO|Peso Final NETO"),
     fechaSalSecado: columnaOpcional(mapa, "SECADO|fecha salida de secado"),
     valorBase: columnaOpcional(mapa, "Valor de Compra|Valor Base"),
     bonificacion: columnaOpcional(mapa, "Valor de Compra|Bonificación"),
@@ -519,7 +545,14 @@ export function parseInventorySheet(csv: string, archivo: Archivo = "bogota"): P
 
     const base = optNum(row, C.valorBase);
     const bonif = optNum(row, C.bonificacion);
-    const precio = base && base > 0 ? base + (bonif ?? 0) : null;
+    const pagado = base && base > 0 ? base + (bonif ?? 0) : null;
+    // Solo el Cauca trae peso de baba. «CACAO SECO» escrito en esa casilla
+    // no es número: la fila se compró seca.
+    const kgBaba = archivo === "cauca" ? optNum(row, C.pesoIngFerm) : null;
+    const pesoFinal = optNum(row, C.pesoFinal);
+    const kgSeco = pesoFinal && pesoFinal > 0 ? pesoFinal : qtyIn > 0 ? qtyIn : null;
+    const compradoEnBaba = kgBaba != null && kgBaba > 0;
+    const precio = costoSecoPorKg(pagado, kgBaba, kgSeco);
     const merma = num(row, C.merma);
     const pasilla = num(row, C.pasilla);
     const pct = (x: number) => (qtyIn > 0 ? Math.round((x / qtyIn) * 10000) / 100 : null);
@@ -536,6 +569,9 @@ export function parseInventorySheet(csv: string, archivo: Archivo = "bogota"): P
       proceso_etapa: proceso?.etapa ?? null,
       proceso_kg: proceso ? Math.round(proceso.kg * 1000) / 1000 : 0,
       proceso_desde: proceso?.desde ?? null,
+      precio_pagado_cop_kg: pagado,
+      kg_baba_pagado: compradoEnBaba ? kgBaba : null,
+      kg_seco_final: compradoEnBaba ? kgSeco : null,
       entry_date: parseEsDate(cell(row, C.fecha)),
       remision,
       odc: texto(row, C.odc),

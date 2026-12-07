@@ -188,3 +188,20 @@ test("el Premium se parte por cadmio: bajo, alto y sin asignar (2026-12-07)", ()
   assert.equal(total.tipos.primera, 1088.5);
   assert.equal(nivelCadmio("N/A"), null);
 });
+
+test("costo seco estimado de la baba en proceso: lo pagado ÷ el seco esperado (0124)", () => {
+  const lotes = [
+    // Fermentación: 2.394,68 kg baba a $4.300 → seco ⅓ → ≈ $12.900/kg seco.
+    { ...lote({ bodega: "cauca" }), id: "f", code: "2495", proceso_etapa: "fermentacion", proceso_kg: 2394.68, precio_pagado_cop_kg: 4300, kg_baba_pagado: 2394.68 },
+    // Sin precio: suma kilos pero no entra al costo.
+    { ...lote({ bodega: "cauca" }), id: "g", code: "SIN", proceso_etapa: "fermentacion", proceso_kg: 1000 },
+    // Secando: pagó 959,88 kg baba; pesa 640 al salir de fermentación → seco ½ = 320.
+    { ...lote({ bodega: "cauca" }), id: "s", code: "2493", proceso_etapa: "secado", proceso_kg: 640, precio_pagado_cop_kg: 4200, kg_baba_pagado: 959.88 },
+  ];
+  const [c] = flujoPorBodega(lotes, resumenPorBodega(lotes).filas);
+  assert.equal(c.fermentacion.pagado, 4300 * 2394.68);
+  assert.ok(Math.abs(c.fermentacion.costoSecoEstimado! - 12900) < 0.01);
+  assert.ok(Math.abs(c.secado.costoSecoEstimado! - (4200 * 959.88) / 320) < 0.01);
+  const sinPrecio = flujoPorBodega([lotes[1]], resumenPorBodega([lotes[1]]).filas)[0];
+  assert.equal(sinPrecio.fermentacion.costoSecoEstimado, null);
+});

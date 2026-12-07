@@ -6,6 +6,7 @@ import {
   parseCsv,
   parseInventorySheet,
   claseDominante,
+  costoSecoPorKg,
   etapaProceso,
   esTraslado,
   CLASES,
@@ -331,4 +332,47 @@ test("etapaProceso: lo que ya entró a bodega no está en proceso", () => {
     etapaProceso({ ...base, salioFerm: true, entroSecado: true, salioSecado: true }),
     null,
   );
+});
+
+test("costo del kilo seco: lo pagado por la baba ÷ el peso final en seco (0124)", () => {
+  // Recepción 2492 del Cauca (2026-12-07): $4.050 × 2.826,65 kg baba → 949 kg seco.
+  assert.equal(costoSecoPorKg(4050, 2826.65, 949), 12063.15);
+  // Comprado seco: cuesta lo que se pagó.
+  assert.equal(costoSecoPorKg(13200, null, null), 13200);
+  // Baba que sigue en proceso: todavía no hay costo seco.
+  assert.equal(costoSecoPorKg(4300, 2394.68, null), null);
+  assert.equal(costoSecoPorKg(null, 2394.68, 800), null);
+});
+
+test("Cauca: el precio del archivo es por kilo de baba y el CRM guarda el costo por kilo seco", () => {
+  const { lots, dispatches } = parseInventorySheet(CAUCA, "cauca");
+  const l = (rem: string, variante: string) =>
+    lots.find((x) => x.remision === rem && x.variante === variante)!;
+  // 2484: $4.417/kg baba × 3.184,89 kg baba → 1.098 kg seco = $12.812/kg seco.
+  const premium = l("2484", "baba-de-primera");
+  assert.equal(premium.precio_pagado_cop_kg, 4417);
+  assert.equal(premium.kg_baba_pagado, 3184.89);
+  assert.equal(premium.kg_seco_final, 1098);
+  assert.equal(premium.purchase_price_cop_kg, 12812.08);
+  // «CACAO SECO» en el peso de baba: se compró seco, el precio no cambia.
+  const seco = l("2485", "seco-corriente");
+  assert.equal(seco.kg_baba_pagado, null);
+  assert.equal(seco.purchase_price_cop_kg, 12207);
+  // En fermentación: se sabe lo pagado, el costo seco todavía no.
+  const ferm = l("2495", "baba-de-primera");
+  assert.equal(ferm.proceso_etapa, "fermentacion");
+  assert.equal(ferm.precio_pagado_cop_kg, 4300);
+  assert.equal(ferm.kg_baba_pagado, 2394.68);
+  assert.equal(ferm.purchase_price_cop_kg, null);
+  // Las salidas llevan el mismo costo seco de su lote.
+  for (const d of dispatches) {
+    const lote = lots.find((x) => x.code === d.lot_code && x.variante === d.lot_variante)!;
+    assert.equal(d.purchase_price_cop_kg, lote.purchase_price_cop_kg);
+  }
+});
+
+test("Bogotá: se compra seco y el costo es el precio del archivo", () => {
+  const { lots } = parseInventorySheet(FIXTURE, "bogota");
+  assert.ok(lots.every((x) => x.kg_baba_pagado === null && x.kg_seco_final === null));
+  assert.ok(lots.every((x) => x.purchase_price_cop_kg === x.precio_pagado_cop_kg));
 });

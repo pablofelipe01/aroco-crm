@@ -2292,6 +2292,9 @@ export type Database = {
           proceso_etapa: string | null;
           proceso_kg: number;
           proceso_desde: string | null;
+          precio_pagado_cop_kg: number | null;
+          kg_baba_pagado: number | null;
+          kg_seco_final: number | null;
           clase: string;
           codigo_nuevo: string | null;
           proveedor: string | null;
@@ -2366,6 +2369,9 @@ export type Database = {
           proceso_etapa?: string | null;
           proceso_kg?: number;
           proceso_desde?: string | null;
+          precio_pagado_cop_kg?: number | null;
+          kg_baba_pagado?: number | null;
+          kg_seco_final?: number | null;
           clase?: string;
           codigo_nuevo?: string | null;
           proveedor?: string | null;
@@ -2440,6 +2446,9 @@ export type Database = {
           proceso_etapa?: string | null;
           proceso_kg?: number;
           proceso_desde?: string | null;
+          precio_pagado_cop_kg?: number | null;
+          kg_baba_pagado?: number | null;
+          kg_seco_final?: number | null;
           clase?: string;
           codigo_nuevo?: string | null;
           proveedor?: string | null;

@@ -321,6 +321,13 @@ export type Etapa = {
   kg: number;
   /** Grano seco que se espera de estos kilos (`RENDIMIENTO_SECO`). */
   secoEstimado: number;
+  /** COP pagados por la baba de la etapa (solo lotes con precio). */
+  pagado: number;
+  /**
+   * Costo estimado del kilo seco que va a salir (0124): lo pagado ÷ el seco
+   * esperado de esos mismos lotes. Nulo si ninguno trae precio.
+   */
+  costoSecoEstimado: number | null;
   lotes: LoteEnEtapa[];
 };
 
@@ -354,8 +361,12 @@ export function flujoPorBodega<
     proceso_etapa?: string | null;
     proceso_kg?: number | null;
     proceso_desde?: string | null;
+    precio_pagado_cop_kg?: number | null;
+    kg_baba_pagado?: number | null;
   },
 >(lotes: L[], filas: FilaResumen[]): FlujoBodega[] {
+  // Kilos de la etapa que traen precio, para el denominador del costo.
+  const kgConPrecio = new Map<Etapa, number>();
   const porBodega = new Map<Bodega | null, FlujoBodega>();
   for (const l of lotes) {
     const etapa = l.proceso_etapa;
@@ -367,8 +378,8 @@ export function flujoPorBodega<
       const fila = filas.find((x) => x.bodega === b);
       f = {
         bodega: b,
-        fermentacion: { kg: 0, secoEstimado: 0, lotes: [] },
-        secado: { kg: 0, secoEstimado: 0, lotes: [] },
+        fermentacion: { kg: 0, secoEstimado: 0, pagado: 0, costoSecoEstimado: null, lotes: [] },
+        secado: { kg: 0, secoEstimado: 0, pagado: 0, costoSecoEstimado: null, lotes: [] },
         enBodega: fila?.total ?? 0,
         lotesEnBodega: fila?.lotes ?? 0,
         secoTotalEstimado: 0,
@@ -376,6 +387,12 @@ export function flujoPorBodega<
       porBodega.set(b, f);
     }
     f[etapa].kg += kg;
+    const precio = n(l.precio_pagado_cop_kg);
+    const babaPagada = n(l.kg_baba_pagado);
+    if (precio > 0 && babaPagada > 0) {
+      f[etapa].pagado += precio * babaPagada;
+      kgConPrecio.set(f[etapa], (kgConPrecio.get(f[etapa]) ?? 0) + kg);
+    }
     f[etapa].lotes.push({
       id: l.id,
       code: l.code,
@@ -392,6 +409,10 @@ export function flujoPorBodega<
     f.fermentacion.secoEstimado = f.fermentacion.kg * RENDIMIENTO_SECO.fermentacion;
     f.secado.secoEstimado = f.secado.kg * RENDIMIENTO_SECO.secado;
     f.secoTotalEstimado = f.enBodega + f.fermentacion.secoEstimado + f.secado.secoEstimado;
+    for (const etapa of ["fermentacion", "secado"] as const) {
+      const seco = (kgConPrecio.get(f[etapa]) ?? 0) * RENDIMIENTO_SECO[etapa];
+      f[etapa].costoSecoEstimado = seco > 0 ? f[etapa].pagado / seco : null;
+    }
   }
   return [...porBodega.values()];
 }

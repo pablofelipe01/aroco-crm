@@ -796,7 +796,9 @@ function FlujoProceso({
         Fermentación y secado van en kilos de baba (al entrar a fermentación, o al salir de ella
         si ya está secando); bodega va en grano seco. Por eso no se suman tal cual: el seco esperado usa la regla
         del archivo (un tercio de la baba, que equivale a la mitad del peso al salir de
-        fermentación); en los 102 lotes ya terminados salió un poco más (34,7 % y 51,9 %). Un lote pasa a bodega
+        fermentación); en los 102 lotes ya terminados salió un poco más (34,7 % y 51,9 %). · En el
+        Cauca se paga la baba: el costo del kilo seco es lo pagado (precio × kg de baba) ÷ el
+        peso final en seco, ≈ 3 veces el precio de la baba. Un lote pasa a bodega
         cuando el archivo le pone fecha de salida de secado y lo clasifica · Los días cuentan
         desde que entró a la etapa.
       </p>
@@ -848,6 +850,15 @@ function ColumnaEtapa({
         <p className="-mt-2 text-xs text-fg-muted">
           ≈ <span className="font-mono tnum">{formatNumber(Math.round(etapa.secoEstimado))}</span> kg
           seco esperados ({rendimiento})
+        </p>
+      )}
+      {etapa.costoSecoEstimado != null && (
+        <p
+          className="-mt-2 text-xs text-fg-muted"
+          title="Lo pagado por la baba de estos lotes ÷ el seco que se espera que salga"
+        >
+          Pagado <span className="font-mono tnum">{formatCOP(etapa.pagado)}</span> · costo seco ≈{" "}
+          <span className="font-mono tnum text-fg">{formatCOP(etapa.costoSecoEstimado)}</span>/kg
         </p>
       )}
       {etapa.lotes.length === 0 ? (

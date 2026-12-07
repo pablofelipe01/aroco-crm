@@ -211,8 +211,25 @@ export function LotDetail({
           {lot.odc && <Meta label="ODC" value={lot.odc} />}
           {lot.recepcion && <Meta label="Recepción" value={lot.recepcion} />}
           {(lot.origin ?? lot.code) && <Meta label="Procedencia" value={lot.origin ?? lot.code} />}
-          {lot.purchase_price_cop_kg != null && (
-            <Meta label="Precio compra" value={`${formatCOP(lot.purchase_price_cop_kg)}/kg`} />
+          {lot.kg_baba_pagado != null && lot.precio_pagado_cop_kg != null ? (
+            <>
+              <Meta
+                label="Pagado (baba)"
+                value={`${formatCOP(lot.precio_pagado_cop_kg)}/kg × ${formatKg(lot.kg_baba_pagado)} = ${formatCOP(lot.precio_pagado_cop_kg * lot.kg_baba_pagado)}`}
+              />
+              <Meta
+                label="Costo kg seco"
+                value={
+                  lot.purchase_price_cop_kg != null && lot.kg_seco_final != null
+                    ? `${formatCOP(lot.purchase_price_cop_kg)}/kg (÷ ${formatKg(lot.kg_seco_final)} seco)`
+                    : "Cuando salga del secado"
+                }
+              />
+            </>
+          ) : (
+            lot.purchase_price_cop_kg != null && (
+              <Meta label="Precio compra" value={`${formatCOP(lot.purchase_price_cop_kg)}/kg`} />
+            )
           )}
           {lot.qty_requested_kg != null && (
             <Meta label="Solicitada" value={formatKg(lot.qty_requested_kg)} />
