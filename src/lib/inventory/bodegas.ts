@@ -108,7 +108,19 @@ export type DisponiblePorClase = {
   qty_avail_pasilla_kg: number | null;
   /** Solo existe desde 0113; los lotes del archivo no la traen. */
   qty_avail_baba_kg?: number | null;
+  /** Columna «CADMIO» del archivo (ALTO/BAJO); parte el Premium del tablero. */
+  cadmio?: string | null;
 };
+
+export type NivelCadmio = "alto" | "bajo";
+
+/** «ALTO»/«Bajo»/« alto cd» → nivel; cualquier otra cosa o vacío → sin asignar. */
+export function nivelCadmio(v: string | null | undefined): NivelCadmio | null {
+  const t = (v ?? "").trim().toLowerCase();
+  if (t.startsWith("alto")) return "alto";
+  if (t.startsWith("bajo")) return "bajo";
+  return null;
+}
 
 const n = (v: number | null | undefined) => Number(v) || 0;
 
@@ -137,9 +149,14 @@ export const totalTipos = (t: PorTipo) => TIPOS.reduce((s, k) => s + t[k], 0);
  * (reunión 2026-12-01): agrupar en Primera/Segunda hacía que Premium y
  * Estándar salieran sumados y nadie pudiera cuadrar contra el archivo. Baba
  * al final: solo existe en lo cargado desde el CRM.
+ *
+ * El Premium va partido por cadmio (2026-12-07): bajo, alto y sin asignar
+ * (el archivo deja la casilla vacía), porque se vende distinto.
  */
 export const CLASES_TABLERO = [
-  "premium",
+  "premium_bajo_cd",
+  "premium_alto_cd",
+  "premium_sin_cd",
   "estandar",
   "corriente",
   "corriente_c",
@@ -153,7 +170,9 @@ export type ClaseTablero = (typeof CLASES_TABLERO)[number];
 export type PorClaseTablero = Record<ClaseTablero, number>;
 
 export const NOMBRE_CLASE_TABLERO: Record<ClaseTablero, string> = {
-  premium: "Premium",
+  premium_bajo_cd: "Premium bajo Cd",
+  premium_alto_cd: "Premium alto Cd",
+  premium_sin_cd: "Premium Cd sin asignar",
   estandar: "Estándar",
   corriente: "Corriente",
   corriente_c: "Corriente C",
@@ -170,8 +189,12 @@ export function claseVacia(): PorClaseTablero {
 
 /** Disponible de un lote por cada categoría del archivo. */
 export function disponiblePorClase(l: DisponiblePorClase): PorClaseTablero {
+  const premium = n(l.qty_avail_premium_kg);
+  const cd = nivelCadmio(l.cadmio);
   return {
-    premium: n(l.qty_avail_premium_kg),
+    premium_bajo_cd: cd === "bajo" ? premium : 0,
+    premium_alto_cd: cd === "alto" ? premium : 0,
+    premium_sin_cd: cd == null ? premium : 0,
     estandar: n(l.qty_avail_estandar_kg),
     corriente: n(l.qty_avail_corriente_kg),
     corriente_c: n(l.qty_avail_corriente_c_kg),

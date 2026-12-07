@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bodegaAutomatica, bodegaPorOrigen, coberturaPrecio, diasDesde, flujoPorBodega, leerBodega, valorPorKg, disponiblePorTipo, resumenPorBodega, totalTipos, type DisponiblePorClase } from "./bodegas";
+import { bodegaAutomatica, bodegaPorOrigen, coberturaPrecio, diasDesde, flujoPorBodega, nivelCadmio, leerBodega, valorPorKg, disponiblePorTipo, resumenPorBodega, totalTipos, type DisponiblePorClase } from "./bodegas";
 
 const lote = (o: Partial<DisponiblePorClase> & { bodega?: string | null }) => ({
   qty_avail_premium_kg: 0,
@@ -109,7 +109,7 @@ test("el resumen trae las categorías del archivo sin juntar Premium con Estánd
     lote({ bodega: "bogota", qty_avail_corriente_c_kg: 27.9 }),
   ]);
   const bog = filas.find((f) => f.bodega === "bogota")!;
-  assert.equal(bog.clases.premium, 29.5);
+  assert.equal(bog.clases.premium_sin_cd, 29.5);
   assert.equal(bog.clases.estandar, 829.55);
   assert.equal(bog.clases.corriente_c, 27.9);
   assert.equal(bog.clases.pasilla, 3.55);
@@ -165,4 +165,26 @@ test("días en la etapa: calendario local, nulo sin fecha o con fecha futura", (
   assert.equal(diasDesde("2026-12-07", hoy), 0);
   assert.equal(diasDesde(null, hoy), null);
   assert.equal(diasDesde("2026-12-09", hoy), null);
+});
+
+test("el Premium se parte por cadmio: bajo, alto y sin asignar (2026-12-07)", () => {
+  const { filas, total } = resumenPorBodega([
+    // Cauca el 2026-12-07: los 949 kg de Premium son de alto cadmio.
+    lote({ bodega: "cauca", qty_avail_premium_kg: 949, cadmio: "ALTO" }),
+    lote({ bodega: "cauca", qty_avail_premium_kg: 100, cadmio: " Bajo " }),
+    // Bogotá: el archivo no le pone cadmio a este Premium.
+    lote({ bodega: "bogota", qty_avail_premium_kg: 29.5, cadmio: null }),
+    // El cadmio no toca las otras categorías.
+    lote({ bodega: "bogota", qty_avail_estandar_kg: 10, cadmio: "ALTO" }),
+  ]);
+  const cauca = filas.find((f) => f.bodega === "cauca")!;
+  assert.equal(cauca.clases.premium_alto_cd, 949);
+  assert.equal(cauca.clases.premium_bajo_cd, 100);
+  assert.equal(cauca.clases.premium_sin_cd, 0);
+  const bog = filas.find((f) => f.bodega === "bogota")!;
+  assert.equal(bog.clases.premium_sin_cd, 29.5);
+  assert.equal(bog.clases.estandar, 10);
+  assert.equal(total.clases.premium_alto_cd + total.clases.premium_bajo_cd + total.clases.premium_sin_cd, 1078.5);
+  assert.equal(total.tipos.primera, 1088.5);
+  assert.equal(nivelCadmio("N/A"), null);
 });
