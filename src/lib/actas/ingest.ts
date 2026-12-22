@@ -5,6 +5,7 @@ import { hasGmailEnv, listActaMessageIds, fetchEmail } from "@/lib/gmail";
 import { serverEnv } from "@/lib/env";
 import { emparejarNombre, type Candidato } from "@/lib/actas/nombres";
 import { detectarParecidas } from "@/lib/tareas/parecidas";
+import { prepararReunion } from "@/lib/actas/preparar";
 import { conNota, miembrosPresentes, reasignarAusentes, type Asistente } from "@/lib/actas/ausentes";
 
 export interface IngestSummary {
@@ -331,6 +332,21 @@ export async function ingestActasFromGmail(): Promise<IngestSummary> {
             }`,
           });
         }
+      }
+
+      // ── Preparar la siguiente ────────────────────────────────────────
+      //
+      //  Resumen y puntos para la próxima, si la reunión se repite (0126).
+      //  También aparte: si falla, en Reuniones queda el botón para rehacerlo.
+      try {
+        await prepararReunion(db, meeting.id, { soloSerie: true });
+      } catch (e) {
+        summary.errors.push({
+          emailId,
+          error: `acta guardada, pero no se pudo preparar la próxima reunión: ${
+            e instanceof Error ? e.message : String(e)
+          }`,
+        });
       }
 
       summary.processed.push({

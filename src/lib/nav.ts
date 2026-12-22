@@ -4,6 +4,7 @@ import {
   HelpCircle,
   Store,
   CandlestickChart,
+  CalendarCheck,
   LayoutDashboard,
   Users,
   Calculator,
@@ -201,6 +202,15 @@ export const NAV_ITEMS: NavItem[] = [
     llave: "actas",
     label: "Actas",
     icon: ClipboardList,
+    departments: "all",
+  },
+  {
+    // Resumen de la última reunión y puntos para la próxima (0126). Abierta a
+    // todos: la RLS solo muestra las reuniones cuya acta puede ver cada quien.
+    href: "/reuniones",
+    llave: "reuniones",
+    label: "Reuniones",
+    icon: CalendarCheck,
     departments: "all",
   },
   {

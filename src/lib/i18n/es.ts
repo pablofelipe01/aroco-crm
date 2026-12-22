@@ -31,6 +31,7 @@ export const es = {
     precios: "Precios",
     tareas: "Tareas",
     actas: "Actas",
+    reuniones: "Reuniones",
     equipo: "Equipo",
     uso: "Uso del CRM",
   },

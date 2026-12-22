@@ -31,6 +31,7 @@ export const en: Diccionario = {
     precios: "Prices",
     tareas: "Tasks",
     actas: "Minutes",
+    reuniones: "Meetings",
     equipo: "Team",
     uso: "CRM usage",
   },

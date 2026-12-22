@@ -1888,6 +1888,34 @@ export type Database = {
         };
         Relationships: [];
       };
+      reunion_preparaciones: {
+        Row: { id: string; meeting_id: string; resumen: string; notas: string; generado_en: string | null; created_at: string; updated_at: string };
+        Insert: { id?: string; meeting_id: string; resumen?: string; notas?: string; generado_en?: string | null; created_at?: string; updated_at?: string };
+        Update: { id?: string; meeting_id?: string; resumen?: string; notas?: string; generado_en?: string | null; created_at?: string; updated_at?: string };
+        Relationships: [
+          {
+            foreignKeyName: "reunion_preparaciones_meeting_id_fkey";
+            columns: ["meeting_id"];
+            isOneToOne: true;
+            referencedRelation: "meetings";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      reunion_puntos: {
+        Row: { id: string; preparacion_id: string; titulo: string; detalle: string | null; hecho: boolean; origen: string; orden: number; created_at: string };
+        Insert: { id?: string; preparacion_id: string; titulo: string; detalle?: string | null; hecho?: boolean; origen?: string; orden?: number; created_at?: string };
+        Update: { id?: string; preparacion_id?: string; titulo?: string; detalle?: string | null; hecho?: boolean; origen?: string; orden?: number; created_at?: string };
+        Relationships: [
+          {
+            foreignKeyName: "reunion_puntos_preparacion_id_fkey";
+            columns: ["preparacion_id"];
+            isOneToOne: false;
+            referencedRelation: "reunion_preparaciones";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
       preguntas: {
         Row: {
           area: Database["public"]["Enums"]["department"] | null;
@@ -3984,7 +4012,15 @@ export type Database = {
           attended?: boolean;
           can_manage?: boolean;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "meeting_attendees_meeting_id_fkey";
+            columns: ["meeting_id"];
+            isOneToOne: false;
+            referencedRelation: "meetings";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       meeting_temas: {
         Row: {
@@ -4014,7 +4050,15 @@ export type Database = {
           titulo?: string;
           updated_at?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: "meeting_temas_meeting_id_fkey";
+            columns: ["meeting_id"];
+            isOneToOne: false;
+            referencedRelation: "meetings";
+            referencedColumns: ["id"];
+          },
+        ];
       };
       meetings: {
         Row: {
