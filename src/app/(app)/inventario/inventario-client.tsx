@@ -37,6 +37,7 @@ import {
   flujoPorBodega,
   valorPorKg,
   resumenPorBodega,
+  tieneSaldo,
   type Bodega,
   type Etapa,
   type FilaResumen,
@@ -166,7 +167,7 @@ export function InventarioClient({
     [lotes, vista],
   );
   const totals = React.useMemo(() => {
-    const withStock = enVista.filter((l) => l.qty_available_kg > 0 || l.proceso_etapa).length;
+    const withStock = enVista.filter((l) => tieneSaldo(l) || l.proceso_etapa).length;
     return { withStock, count: enVista.length };
   }, [enVista]);
 
@@ -216,7 +217,7 @@ export function InventarioClient({
     const q = query.trim().toLowerCase();
     return enVista.filter((l) => {
       // La baba en proceso (Cauca) no tiene saldo seco todavía, pero está ahí.
-      if (onlyAvailable && l.qty_available_kg <= 0 && !l.proceso_etapa) return false;
+      if (onlyAvailable && !tieneSaldo(l) && !l.proceso_etapa) return false;
       if (!q) return true;
       return `${l.code} ${l.codigo_nuevo ?? ""} ${l.proveedor ?? ""} ${l.origin ?? ""} ${l.municipio ?? ""} ${l.departamento ?? ""} ${l.quality ?? ""} ${l.remision ?? ""} ${l.recepcion ?? ""} ${l.odc ?? ""}`
         .toLowerCase()

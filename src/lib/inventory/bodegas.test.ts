@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bodegaAutomatica, bodegaPorOrigen, coberturaPrecio, diasDesde, flujoPorBodega, nivelCadmio, leerBodega, valorPorKg, disponiblePorTipo, resumenPorBodega, totalTipos, type DisponiblePorClase } from "./bodegas";
+import { bodegaAutomatica, bodegaPorOrigen, coberturaPrecio, diasDesde, flujoPorBodega, nivelCadmio, leerBodega, valorPorKg, disponiblePorTipo, resumenPorBodega, tieneSaldo, totalTipos, type DisponiblePorClase } from "./bodegas";
 
 const lote = (o: Partial<DisponiblePorClase> & { bodega?: string | null }) => ({
   qty_avail_premium_kg: 0,
@@ -209,4 +209,12 @@ test("costo seco estimado de la baba en proceso: lo pagado ÷ el seco esperado (
   assert.ok(Math.abs(c.secado.costoSecoEstimado! - (4200 * 959.88) / 320) < 0.01);
   const sinPrecio = flujoPorBodega([lotes[1]], resumenPorBodega([lotes[1]]).filas)[0];
   assert.equal(sinPrecio.fermentacion.costoSecoEstimado, null);
+});
+
+test("una sobra de redondeo no es saldo, pero un lote chico sí", () => {
+  assert.equal(tieneSaldo({ qty_available_kg: 0.01 }), false); // remisión 2486
+  assert.equal(tieneSaldo({ qty_available_kg: 0 }), false);
+  assert.equal(tieneSaldo({ qty_available_kg: null }), false);
+  assert.equal(tieneSaldo({ qty_available_kg: -0.01 }), false);
+  assert.equal(tieneSaldo({ qty_available_kg: 0.9 }), true); // remisión 2494
 });

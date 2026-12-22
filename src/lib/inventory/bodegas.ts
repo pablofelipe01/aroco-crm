@@ -128,6 +128,18 @@ export function nivelCadmio(v: string | null | undefined): NivelCadmio | null {
 
 const n = (v: number | null | undefined) => Number(v) || 0;
 
+/**
+ * Por debajo de esto un saldo es sobra de redondeo, no cacao: la remisión 2486
+ * del Cauca salió completa y quedó en 0,01 kg (281,02 − 273,17 − 7,84) porque
+ * el archivo redondea salida y merma por separado (2026-12-22).
+ */
+export const SALDO_MINIMO_KG = 0.05;
+
+/** ¿Queda cacao de verdad en el lote? */
+export function tieneSaldo(l: { qty_available_kg: number | null }): boolean {
+  return n(l.qty_available_kg) >= SALDO_MINIMO_KG;
+}
+
 export function tipoVacio(): PorTipo {
   return { organico: 0, primera: 0, segunda: 0, baba: 0 };
 }
