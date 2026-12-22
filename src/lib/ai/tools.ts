@@ -2,7 +2,7 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/types/database";
-import { NOMBRE_BODEGA, esBodega, resumenPorBodega } from "@/lib/inventory/bodegas";
+import { NOMBRE_BODEGA, esBodega, resumenPorBodega, tieneSaldo } from "@/lib/inventory/bodegas";
 import { cotizar } from "@/lib/calc/cotizador";
 import { quoteSchema, toCotizadorInput, fijosDe } from "@/lib/schemas/quote";
 import {
@@ -778,7 +778,7 @@ export async function executeTool(
       if (error) return { error: error.message };
 
       const all = data ?? [];
-      const conSaldo = all.filter((l) => Number(l.qty_available_kg) > 0);
+      const conSaldo = all.filter(tieneSaldo);
       const lots = input.include_zero === true ? all : conSaldo;
 
       const byRegion = new Map<string, number>();
