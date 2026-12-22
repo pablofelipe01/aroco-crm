@@ -51,6 +51,11 @@ export interface NavItem {
    * puede meter a alguien de rebote ahí.
    */
   permiso?: keyof Permisos;
+  /**
+   * Permiso por persona que SUMA al área: lo ve quien ya lo veía por área o por
+   * ser admin, y además quien lo tenga marcado.
+   */
+  permisoExtra?: keyof Permisos;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -83,6 +88,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Inventario",
     icon: Boxes,
     departments: ["Dirección", "Bodega Central", "Administrativo", "Operaciones"],
+    permisoExtra: "ve_inventario",
   },
   {
     href: "/trazabilidad",
@@ -228,6 +234,7 @@ export const NAV_ITEMS: NavItem[] = [
 export type Permisos = {
   ve_mercado?: boolean | null;
   ve_uso?: boolean | null;
+  ve_inventario?: boolean | null;
 };
 
 export function navForUser(
@@ -241,6 +248,7 @@ export function navForUser(
     // todo y el permiso no serviría para nada.
     if (item.permiso) return Boolean(permisos?.[item.permiso]);
     if (role === "admin") return true;
+    if (item.permisoExtra && permisos?.[item.permisoExtra]) return true;
     return (
       item.departments === "all" ||
       (department !== null && item.departments.includes(department))

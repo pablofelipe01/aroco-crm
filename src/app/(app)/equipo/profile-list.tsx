@@ -22,6 +22,7 @@ type Permiso =
   | "aprueba_compras"
   | "ve_mercado"
   | "ve_uso"
+  | "ve_inventario"
   | "ve_comisiones_todas"
   | "verifica_proveedores";
 
@@ -32,6 +33,7 @@ const PERMISOS: { clave: Permiso; label: string; nota: string }[] = [
   { clave: "ve_comisiones_todas", label: "Ve todas las comisiones", nota: "Sin esto, solo ve las suyas" },
   { clave: "verifica_proveedores", label: "Verifica proveedores", nota: "Marca proveedores como verificados" },
   { clave: "ve_uso", label: "Ve Uso del CRM", nota: "Tablero de uso del equipo" },
+  { clave: "ve_inventario", label: "Ve Inventario", nota: "Se lo muestra aunque su área no lo tenga; no da edición" },
 ];
 
 export function ProfileList({

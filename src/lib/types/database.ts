@@ -3762,6 +3762,7 @@ export type Database = {
           ve_comisiones_todas: boolean;
           ve_mercado: boolean;
           ve_uso: boolean;
+          ve_inventario: boolean;
           verifica_proveedores: boolean;
           created_at: string;
           department: Database["public"]["Enums"]["department"] | null;
@@ -3780,6 +3781,7 @@ export type Database = {
           ve_comisiones_todas?: boolean;
           ve_mercado?: boolean;
           ve_uso?: boolean;
+          ve_inventario?: boolean;
           verifica_proveedores?: boolean;
           created_at?: string;
           department?: Database["public"]["Enums"]["department"] | null;
@@ -3798,6 +3800,7 @@ export type Database = {
           ve_comisiones_todas?: boolean;
           ve_mercado?: boolean;
           ve_uso?: boolean;
+          ve_inventario?: boolean;
           verifica_proveedores?: boolean;
           created_at?: string;
           department?: Database["public"]["Enums"]["department"] | null;

@@ -39,7 +39,11 @@ export default async function AppLayout({
     name: profile.full_name,
     department: profile.department,
     role: profile.role,
-    permisos: { ve_mercado: profile.ve_mercado, ve_uso: profile.ve_uso },
+    permisos: {
+      ve_mercado: profile.ve_mercado,
+      ve_uso: profile.ve_uso,
+      ve_inventario: profile.ve_inventario,
+    },
     esPrueba: profile.es_prueba,
   };
 

@@ -133,6 +133,7 @@ export type CambiosPerfil = {
   aprueba_compras?: boolean;
   ve_mercado?: boolean;
   ve_uso?: boolean;
+  ve_inventario?: boolean;
   ve_comisiones_todas?: boolean;
   verifica_proveedores?: boolean;
 };
@@ -141,6 +142,7 @@ const PERMISOS = [
   "aprueba_compras",
   "ve_mercado",
   "ve_uso",
+  "ve_inventario",
   "ve_comisiones_todas",
   "verifica_proveedores",
 ] as const;
